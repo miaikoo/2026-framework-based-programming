@@ -1,0 +1,2 @@
+# Bukti transfer hanya bisa dibuka lewat controller (cek pemilik / admin)
+Require all denied

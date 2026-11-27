@@ -1,0 +1,11 @@
+bin/
+obj/
+shopease/application/logs/*.php
+shopease/application/cache/*
+!shopease/application/cache/index.html
+!shopease/application/cache/.htaccess
+
+# Bukti transfer yang diunggah pelanggan bersifat privat; hanya contoh bawaan yang ikut repo
+shopease/storage/bukti/*
+!shopease/storage/bukti/index.html
+!shopease/storage/bukti/contoh-bukti-*.png

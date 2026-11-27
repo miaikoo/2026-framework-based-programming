@@ -1,0 +1,1703 @@
+<!-- Tempel seluruh isi file ini di Blogger: New Post → ikon pensil → HTML view -->
+<div style="font-family:Segoe UI,Arial,sans-serif;line-height:1.7;color:#222;">
+
+<h1>Tugas 10 PBKK — CRUD dengan CodeIgniter 3: ShopEase Lengkap</h1>
+
+<p>📂 Source code lengkap: <a href="https://github.com/miaikoo/2026-framework-based-programming/tree/main/10-ShopEase-CRUD" target="_blank">github.com/miaikoo/2026-framework-based-programming</a></p>
+
+<p>Tugas ini melanjutkan toko online <b>ShopEase</b> dari tugas sebelumnya (landing page dan autentikasi) sampai alurnya bisa dijalankan seperti toko sungguhan. Katalog dipindah ke <b>MySQL</b> dan dikelola lewat <b>CRUD</b>, lalu ditambahkan keranjang, buku alamat, checkout, pembayaran manual, pengiriman, dan panel untuk admin serta staf gudang. Aplikasi dibuat dengan <b>CodeIgniter 3.1.13</b> di XAMPP.</p>
+
+<p><i>[Sisipkan gambar: s10-03-panel-dashboard-admin.png]</i></p>
+
+<h2>CRUD yang Dibuat</h2>
+<table style="border-collapse:collapse;width:100%;font-size:14px;" border="1" cellpadding="6">
+<tr style="background:#eef2f6"><th>Data</th><th>Create</th><th>Read</th><th>Update</th><th>Delete</th><th>Siapa</th></tr>
+<tr><td>Kategori</td><td>✓</td><td>✓</td><td>✓ + aktif/nonaktif</td><td>✓ (ditolak bila berisi produk)</td><td>admin</td></tr>
+<tr><td>Produk</td><td>✓ + upload foto</td><td>✓ cari, filter, paginasi</td><td>✓</td><td>✓ (yang pernah dipesan hanya dinonaktifkan)</td><td>admin</td></tr>
+<tr><td>Buku alamat</td><td>✓</td><td>✓</td><td>✓ + jadikan utama</td><td>✓</td><td>pelanggan</td></tr>
+<tr><td>Keranjang</td><td>✓</td><td>✓</td><td>✓ jumlah, setujui harga</td><td>✓</td><td>tamu &amp; pelanggan</td></tr>
+<tr><td>Pesanan</td><td>✓ checkout</td><td>✓</td><td>✓ status lewat alur</td><td>batal</td><td>sesuai peran</td></tr>
+<tr><td>Pengaturan toko</td><td>—</td><td>✓</td><td>✓</td><td>—</td><td>admin</td></tr>
+<tr><td>Pengguna</td><td>daftar</td><td>✓</td><td>✓ peran</td><td>✓ (ditolak bila punya pesanan)</td><td>admin</td></tr>
+</table>
+
+<h2>Hak Akses</h2>
+<p>Peran <code>operator</code> dipakai sebagai <b>staf gudang</b>. Tamu dan pelanggan bisa belanja; staf gudang hanya melihat antrean pesanan yang sudah dibayar (Diproses, Dikirim, Selesai), menginput resi, dan menandai selesai; admin mengelola semuanya. Aturan disimpan di <code>config/akses.php</code> dan dipilih berdasarkan <b>awalan URL terpanjang</b>.</p>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>$config['akses'] = array(
+    // akun &amp; belanja
+    'akun'             =&gt; 'login',
+    'akun/alamat'      =&gt; array('customer'),
+    'keranjang'        =&gt; array('tamu', 'customer'),
+    'checkout'         =&gt; array('customer'),
+    'pesanan'          =&gt; array('customer'),
+
+    // panel: staf gudang &amp; admin
+    'panel'            =&gt; array('operator', 'admin'),
+    'panel/pesanan'    =&gt; array('operator', 'admin'),   // gudang hanya melihat pesanan yang sudah dibayar (diatur di controller)
+
+    // panel: khusus admin
+    'panel/pembayaran'    =&gt; array('admin'),
+    'panel/kategori'      =&gt; array('admin'),
+    'panel/produk'        =&gt; array('admin'),
+    'panel/pengguna'      =&gt; array('admin'),
+    'panel/riwayat-masuk' =&gt; array('admin'),
+    'panel/laporan'       =&gt; array('admin'),
+    'panel/pengaturan'    =&gt; array('admin'),
+);</code></pre>
+<h3>hooks/Penjaga_akses.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Hook penjaga akses (pengganti Filter CI4 di CodeIgniter 3).
+ * Dijalankan pada titik post_controller_constructor, yaitu setelah controller
+ * dibuat dan sebelum method-nya dipanggil, berdasarkan peta config/akses.php.
+ */
+class Penjaga_akses
+{
+    public function periksa()
+    {
+        $CI =&amp; get_instance();
+        $uri = trim(uri_string(), '/');
+
+        // 1) halaman khusus tamu: yang sudah login dialihkan ke beranda perannya
+        if (in_array($uri, $CI-&gt;config-&gt;item('khusus_tamu'), TRUE) &amp;&amp; $CI-&gt;auth-&gt;cek())
+        {
+            redirect($CI-&gt;auth-&gt;beranda_peran());
+        }
+
+        $izin = self::aturan_untuk($uri, $CI-&gt;config-&gt;item('akses'));
+        if ($izin === NULL)
+        {
+            return; // halaman publik
+        }
+
+        // 2) belum login: boleh lewat hanya bila aturannya mengizinkan tamu
+        if ( ! $CI-&gt;auth-&gt;cek())
+        {
+            if (is_array($izin) &amp;&amp; in_array('tamu', $izin, TRUE))
+            {
+                return;
+            }
+            $tujuan = uri_string().($CI-&gt;input-&gt;server('QUERY_STRING') ? '?'.$CI-&gt;input-&gt;server('QUERY_STRING') : '');
+            $CI-&gt;session-&gt;set_userdata('tujuan_login', $tujuan);
+            $CI-&gt;session-&gt;set_flashdata('info', 'Masuk dulu untuk membuka halaman itu.');
+            redirect('login');
+        }
+
+        // 3) sudah login: perannya harus termasuk yang diizinkan
+        if (is_array($izin) &amp;&amp; ! in_array($CI-&gt;auth-&gt;peran(), $izin, TRUE))
+        {
+            $this-&gt;_tolak($CI, array_values(array_diff($izin, array('tamu'))));
+        }
+    }
+
+    /**
+     * Cari aturan dengan awalan URL terpanjang yang cocok.
+     * @return string|array|null
+     */
+    public static function aturan_untuk($uri, array $aturan)
+    {
+        $terpilih = NULL;
+        $panjang = -1;
+        foreach ($aturan as $awalan =&gt; $izin)
+        {
+            $cocok = ($uri === $awalan || strpos($uri.'/', $awalan.'/') === 0);
+            if ($cocok &amp;&amp; strlen($awalan) &gt; $panjang)
+            {
+                $terpilih = $izin;
+                $panjang = strlen($awalan);
+            }
+        }
+        return $terpilih;
+    }
+
+    /** Tampilkan halaman 403 lalu hentikan request */
+    private function _tolak($CI, array $izin)
+    {
+        $CI-&gt;output-&gt;set_status_header(403);
+        $data = array(
+            'title'   =&gt; 'Akses ditolak — ShopEase',
+            'izin'    =&gt; $izin,
+            'halaman' =&gt; uri_string(),
+        );
+        $data['content'] = $CI-&gt;load-&gt;view('halaman/ditolak', $data, TRUE);
+        $CI-&gt;load-&gt;view('layouts/main', $data);
+        $CI-&gt;output-&gt;_display();
+        exit;
+    }
+}</code></pre>
+
+<h2>Bagian 1. Database</h2>
+<p>Tabel baru ditambahkan di atas tabel Tugas 9 (users, login_attempts, remember_tokens tidak berubah). Pesanan menyimpan <b>salinan</b> alamat dan nama/harga produk, sehingga mengubah atau menghapus alamat/produk tidak mengubah pesanan lama.</p>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>-- ---------- baru di Tugas 10 ----------
+-- Kategori. aktif = 0 menyembunyikan semua produknya dari toko tanpa mengubah status produk.
+CREATE TABLE kategori (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    nama        VARCHAR(60)  NOT NULL,
+    slug        VARCHAR(70)  NOT NULL UNIQUE,
+    ikon        VARCHAR(16)  NOT NULL DEFAULT '📦',
+    deskripsi   VARCHAR(160) NULL,
+    aktif       TINYINT(1)   NOT NULL DEFAULT 1,
+    created_at  DATETIME     NOT NULL,
+    updated_at  DATETIME     NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE produk (
+    id           INT AUTO_INCREMENT PRIMARY KEY,
+    kategori_id  INT           NOT NULL,
+    nama         VARCHAR(100)  NOT NULL,
+    slug         VARCHAR(120)  NOT NULL UNIQUE,
+    skala        VARCHAR(10)   NOT NULL,
+    bahan        VARCHAR(60)   NOT NULL,
+    harga        INT UNSIGNED  NOT NULL,
+    harga_coret  INT UNSIGNED  NULL,                -- harga sebelum diskon (promo), NULL = tidak promo
+    stok         INT UNSIGNED  NOT NULL DEFAULT 0,
+    terjual      INT UNSIGNED  NOT NULL DEFAULT 0,
+    deskripsi    TEXT          NOT NULL,
+    gambar       VARCHAR(120)  NOT NULL DEFAULT 'default.png',
+    aktif        TINYINT(1)    NOT NULL DEFAULT 1,
+    unggulan     TINYINT(1)    NOT NULL DEFAULT 0,  -- tampil di etalase utama beranda
+    created_at   DATETIME      NOT NULL,
+    updated_at   DATETIME      NULL,
+    CONSTRAINT fk_produk_kategori FOREIGN KEY (kategori_id) REFERENCES kategori(id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+-- Keranjang pelanggan. harga = harga produk saat dimasukkan, untuk mendeteksi perubahan harga.
+CREATE TABLE keranjang (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    user_id     INT          NOT NULL,
+    produk_id   INT          NOT NULL,
+    qty         SMALLINT UNSIGNED NOT NULL,
+    harga       INT UNSIGNED NOT NULL,
+    created_at  DATETIME     NOT NULL,
+    UNIQUE KEY uq_keranjang (user_id, produk_id),
+    CONSTRAINT fk_keranjang_user   FOREIGN KEY (user_id)   REFERENCES users(id_user) ON DELETE CASCADE,
+    CONSTRAINT fk_keranjang_produk FOREIGN KEY (produk_id) REFERENCES produk(id)     ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Buku alamat. Setiap pelanggan yang punya alamat selalu punya tepat satu alamat utama.
+CREATE TABLE alamat (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    user_id     INT          NOT NULL,
+    label       VARCHAR(30)  NOT NULL,
+    penerima    VARCHAR(100) NOT NULL,
+    telepon     VARCHAR(20)  NOT NULL,
+    alamat      VARCHAR(255) NOT NULL,
+    kota        VARCHAR(60)  NOT NULL,
+    kode_pos    CHAR(5)      NOT NULL,
+    utama       TINYINT(1)   NOT NULL DEFAULT 0,
+    created_at  DATETIME     NOT NULL,
+    updated_at  DATETIME     NULL,
+    CONSTRAINT fk_alamat_user FOREIGN KEY (user_id) REFERENCES users(id_user) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Pesanan menyimpan SALINAN alamat dan nama/harga produk, jadi mengubah atau menghapus
+-- alamat/produk tidak mengubah pesanan lama.
+CREATE TABLE pesanan (
+    id            INT AUTO_INCREMENT PRIMARY KEY,
+    kode          VARCHAR(20)  NOT NULL UNIQUE,
+    user_id       INT          NOT NULL,
+    status        ENUM('menunggu_pembayaran','menunggu_verifikasi','diproses','dikirim','selesai','dibatalkan') NOT NULL,
+    penerima      VARCHAR(100) NOT NULL,
+    telepon       VARCHAR(20)  NOT NULL,
+    alamat_kirim  VARCHAR(400) NOT NULL,
+    kurir         VARCHAR(40)  NOT NULL,
+    resi          VARCHAR(40)  NULL,
+    subtotal      INT UNSIGNED NOT NULL,
+    ongkir        INT UNSIGNED NOT NULL,
+    total         INT UNSIGNED NOT NULL,
+    catatan       VARCHAR(255) NULL,
+    created_at    DATETIME     NOT NULL,
+    updated_at    DATETIME     NULL,
+    CONSTRAINT fk_pesanan_user FOREIGN KEY (user_id) REFERENCES users(id_user) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE pesanan_item (
+    id           INT AUTO_INCREMENT PRIMARY KEY,
+    pesanan_id   INT          NOT NULL,
+    produk_id    INT          NULL,
+    nama_produk  VARCHAR(100) NOT NULL,
+    harga        INT UNSIGNED NOT NULL,
+    qty          SMALLINT UNSIGNED NOT NULL,
+    subtotal     INT UNSIGNED NOT NULL,
+    CONSTRAINT fk_item_pesanan FOREIGN KEY (pesanan_id) REFERENCES pesanan(id) ON DELETE CASCADE,
+    CONSTRAINT fk_item_produk  FOREIGN KEY (produk_id)  REFERENCES produk(id)  ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+-- Konfirmasi pembayaran manual. Satu pesanan bisa punya beberapa (bukti ditolak lalu diunggah ulang).
+CREATE TABLE pembayaran (
+    id                 INT AUTO_INCREMENT PRIMARY KEY,
+    pesanan_id         INT          NOT NULL,
+    bank_tujuan        VARCHAR(60)  NOT NULL,
+    nama_pengirim      VARCHAR(100) NOT NULL,
+    jumlah             INT UNSIGNED NOT NULL,
+    bukti              VARCHAR(120) NOT NULL,
+    status             ENUM('menunggu','diterima','ditolak') NOT NULL DEFAULT 'menunggu',
+    alasan             VARCHAR(255) NULL,
+    diverifikasi_oleh  INT          NULL,
+    diverifikasi_at    DATETIME     NULL,
+    created_at         DATETIME     NOT NULL,
+    CONSTRAINT fk_bayar_pesanan FOREIGN KEY (pesanan_id) REFERENCES pesanan(id) ON DELETE CASCADE,
+    CONSTRAINT fk_bayar_admin   FOREIGN KEY (diverifikasi_oleh) REFERENCES users(id_user) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+-- Linimasa status: dari, ke, oleh siapa, kapan, catatan
+CREATE TABLE pesanan_riwayat (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    pesanan_id  INT          NOT NULL,
+    dari        VARCHAR(30)  NULL,
+    ke          VARCHAR(30)  NOT NULL,
+    oleh        INT          NULL,
+    catatan     VARCHAR(255) NULL,
+    created_at  DATETIME     NOT NULL,
+    INDEX idx_riwayat_pesanan (pesanan_id, created_at),
+    CONSTRAINT fk_riwayat_pesanan FOREIGN KEY (pesanan_id) REFERENCES pesanan(id)   ON DELETE CASCADE,
+    CONSTRAINT fk_riwayat_user    FOREIGN KEY (oleh)       REFERENCES users(id_user) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+-- Pengaturan toko dalam bentuk kunci-nilai (menambah pengaturan baru tidak perlu ALTER TABLE)
+CREATE TABLE pengaturan (
+    kunci       VARCHAR(40) PRIMARY KEY,
+    nilai       TEXT        NULL,
+    updated_at  DATETIME    NULL
+) ENGINE=InnoDB;</code></pre>
+
+<h2>Bagian 2. CRUD Kategori &amp; Produk</h2>
+<p>Nonaktifkan kategori menyembunyikan semua produknya tanpa mengubah status produk. Aturan "boleh dilihat pembeli" (produk aktif <b>dan</b> kategori aktif) hanya ditulis sekali di <code>Katalog_model</code>.</p>
+<h3>models/Kategori_model.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/** CRUD kategori untuk panel admin */
+class Kategori_model extends CI_Model
+{
+    private $table = 'kategori';
+
+    public function rules($id = NULL)
+    {
+        return array(
+            array('field' =&gt; 'nama', 'label' =&gt; 'Nama kategori', 'rules' =&gt; 'trim|required|min_length[3]|max_length[60]'),
+            array('field' =&gt; 'slug', 'label' =&gt; 'Slug', 'rules' =&gt; array('trim', 'required', 'max_length[70]', 'regex_match[/^[a-z0-9]+(-[a-z0-9]+)*$/]',
+                array('slug_unik', function ($slug) use ($id) { return ! $this-&gt;slug_dipakai($slug, $id); })),
+                'errors' =&gt; array('regex_match' =&gt; 'Slug hanya huruf kecil, angka, dan tanda hubung (mis. kereta-api).', 'slug_unik' =&gt; 'Slug ini sudah dipakai kategori lain.')),
+            array('field' =&gt; 'ikon', 'label' =&gt; 'Ikon', 'rules' =&gt; 'trim|required|max_length[16]'),
+            array('field' =&gt; 'deskripsi', 'label' =&gt; 'Deskripsi', 'rules' =&gt; 'trim|max_length[160]'),
+        );
+    }
+
+    /** Semua kategori + jumlah produk (untuk panel) */
+    public function semua()
+    {
+        return $this-&gt;db-&gt;select('k.*, COUNT(p.id) AS jumlah_produk, COALESCE(SUM(p.aktif = 1), 0) AS produk_aktif', FALSE)
+            -&gt;from($this-&gt;table.' k')
+            -&gt;join('produk p', 'p.kategori_id = k.id', 'left')
+            -&gt;group_by('k.id')-&gt;order_by('k.nama')-&gt;get()-&gt;result();
+    }
+
+    public function cari($id)
+    {
+        return $this-&gt;db-&gt;get_where($this-&gt;table, array('id' =&gt; (int) $id))-&gt;row();
+    }
+
+    public function dropdown()
+    {
+        $hasil = array();
+        foreach ($this-&gt;db-&gt;order_by('nama')-&gt;get($this-&gt;table)-&gt;result() as $k)
+        {
+            $hasil[$k-&gt;id] = $k-&gt;nama.($k-&gt;aktif ? '' : ' (nonaktif)');
+        }
+        return $hasil;
+    }
+
+    public function tambah(array $data)
+    {
+        $data['created_at'] = date('Y-m-d H:i:s');
+        $this-&gt;db-&gt;insert($this-&gt;table, $data);
+        return $this-&gt;db-&gt;insert_id();
+    }
+
+    public function ubah($id, array $data)
+    {
+        $data['updated_at'] = date('Y-m-d H:i:s');
+        return $this-&gt;db-&gt;update($this-&gt;table, $data, array('id' =&gt; (int) $id));
+    }
+
+    public function set_aktif($id, $aktif)
+    {
+        return $this-&gt;ubah($id, array('aktif' =&gt; $aktif ? 1 : 0));
+    }
+
+    public function jumlah_produk($id)
+    {
+        return $this-&gt;db-&gt;where('kategori_id', (int) $id)-&gt;count_all_results('produk');
+    }
+
+    public function hapus($id)
+    {
+        return $this-&gt;db-&gt;delete($this-&gt;table, array('id' =&gt; (int) $id));
+    }
+
+    public function slug_dipakai($slug, $kecuali = NULL)
+    {
+        $this-&gt;db-&gt;where('slug', $slug);
+        if ($kecuali) $this-&gt;db-&gt;where('id !=', (int) $kecuali);
+        return $this-&gt;db-&gt;count_all_results($this-&gt;table) &gt; 0;
+    }
+}</code></pre>
+<h3>controllers/panel/Kategori.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * CRUD kategori (admin).
+ *   GET       /panel/kategori               daftar
+ *   GET/POST  /panel/kategori/tambah        form tambah / simpan
+ *   GET/POST  /panel/kategori/ubah/{id}     form ubah / simpan
+ *   POST      /panel/kategori/status/{id}   aktif &lt;-&gt; nonaktif
+ *   POST      /panel/kategori/hapus/{id}    hapus (ditolak bila masih berisi produk)
+ */
+class Kategori extends Panel_Controller
+{
+    public function __construct()
+    {
+        parent::__construct();
+        $this-&gt;load-&gt;model('kategori_model');
+    }
+
+    public function index()
+    {
+        $this-&gt;render('panel/kategori/index', array(
+            'title'    =&gt; 'Kategori — Panel ShopEase',
+            'kategori' =&gt; $this-&gt;kategori_model-&gt;semua(),
+        ));
+    }
+
+    public function tambah()
+    {
+        $this-&gt;_form(NULL);
+    }
+
+    public function ubah($id = NULL)
+    {
+        $this-&gt;_form($this-&gt;_cari($id));
+    }
+
+    public function status($id = NULL)
+    {
+        $this-&gt;wajib_post();
+        $k = $this-&gt;_cari($id);
+        $this-&gt;kategori_model-&gt;set_aktif($k-&gt;id, ! $k-&gt;aktif);
+        $this-&gt;sukses($k-&gt;aktif
+            ? 'Kategori "'.$k-&gt;nama.'" dinonaktifkan. Semua produknya disembunyikan dari toko; status produknya tidak diubah.'
+            : 'Kategori "'.$k-&gt;nama.'" diaktifkan kembali. Produk yang aktif langsung tampil lagi di toko.');
+        redirect('panel/kategori');
+    }
+
+    public function hapus($id = NULL)
+    {
+        $this-&gt;wajib_post();
+        $k = $this-&gt;_cari($id);
+        $n = $this-&gt;kategori_model-&gt;jumlah_produk($k-&gt;id);
+        if ($n &gt; 0)
+        {
+            $this-&gt;galat('Kategori "'.$k-&gt;nama.'" masih berisi '.$n.' produk. Pindahkan produknya atau nonaktifkan kategori ini.');
+        }
+        else
+        {
+            $this-&gt;kategori_model-&gt;hapus($k-&gt;id);
+            $this-&gt;sukses('Kategori "'.$k-&gt;nama.'" dihapus.');
+        }
+        redirect('panel/kategori');
+    }
+
+    private function _form($k)
+    {
+        if ($this-&gt;input-&gt;method() === 'post')
+        {
+            $this-&gt;form_validation-&gt;set_rules($this-&gt;kategori_model-&gt;rules($k ? $k-&gt;id : NULL));
+            if ($this-&gt;form_validation-&gt;run())
+            {
+                $data = array(
+                    'nama'      =&gt; $this-&gt;input-&gt;post('nama', TRUE),
+                    'slug'      =&gt; $this-&gt;input-&gt;post('slug', TRUE),
+                    'ikon'      =&gt; $this-&gt;input-&gt;post('ikon', TRUE),
+                    'deskripsi' =&gt; $this-&gt;input-&gt;post('deskripsi', TRUE) ?: NULL,
+                    'aktif'     =&gt; $this-&gt;input-&gt;post('aktif') ? 1 : 0,
+                );
+                $k ? $this-&gt;kategori_model-&gt;ubah($k-&gt;id, $data) : $this-&gt;kategori_model-&gt;tambah($data);
+                $this-&gt;sukses('Kategori "'.$data['nama'].'" disimpan.');
+                redirect('panel/kategori');
+            }
+        }
+        $this-&gt;render('panel/kategori/form', array(
+            'title' =&gt; ($k ? 'Ubah' : 'Tambah').' kategori — Panel ShopEase',
+            'k'     =&gt; $k,
+        ));
+    }
+
+    private function _cari($id)
+    {
+        $k = $this-&gt;kategori_model-&gt;cari($id);
+        if ( ! $k) $this-&gt;tidak_ada();
+        return $k;
+    }
+}</code></pre>
+<h3>models/Produk_model.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * CRUD produk untuk panel admin.
+ * (Tampilan toko memakai Katalog_model yang hanya membaca produk yang boleh dilihat pembeli.)
+ */
+class Produk_model extends CI_Model
+{
+    private $table = 'produk';
+
+    const PER_HALAMAN = 10;
+
+    public function rules($id = NULL)
+    {
+        return array(
+            array('field' =&gt; 'nama', 'label' =&gt; 'Nama produk', 'rules' =&gt; 'trim|required|min_length[3]|max_length[100]'),
+            array('field' =&gt; 'slug', 'label' =&gt; 'Slug', 'rules' =&gt; array('trim', 'required', 'max_length[120]', 'regex_match[/^[a-z0-9]+(-[a-z0-9]+)*$/]',
+                array('slug_unik', function ($slug) use ($id) { return ! $this-&gt;slug_dipakai($slug, $id); })),
+                'errors' =&gt; array('regex_match' =&gt; 'Slug hanya huruf kecil, angka, dan tanda hubung.', 'slug_unik' =&gt; 'Slug ini sudah dipakai produk lain.')),
+            array('field' =&gt; 'kategori_id', 'label' =&gt; 'Kategori', 'rules' =&gt; 'required|is_natural_no_zero'),
+            array('field' =&gt; 'skala', 'label' =&gt; 'Skala', 'rules' =&gt; array('trim', 'required', 'regex_match[/^1:[0-9]{1,4}$/]'),
+                'errors' =&gt; array('regex_match' =&gt; 'Skala ditulis seperti 1:87 atau 1:200.')),
+            array('field' =&gt; 'bahan', 'label' =&gt; 'Bahan', 'rules' =&gt; 'trim|required|max_length[60]'),
+            array('field' =&gt; 'harga', 'label' =&gt; 'Harga', 'rules' =&gt; 'trim|required|is_natural_no_zero|less_than[100000000]'),
+            array('field' =&gt; 'harga_coret', 'label' =&gt; 'Harga coret', 'rules' =&gt; array('trim', 'is_natural_no_zero',
+                array('coret_lebih_mahal', function ($v) { return $v === '' || $v === NULL || (int) $v &gt; (int) $this-&gt;input-&gt;post('harga'); })),
+                'errors' =&gt; array('coret_lebih_mahal' =&gt; 'Harga coret harus lebih tinggi dari harga jual.')),
+            array('field' =&gt; 'stok', 'label' =&gt; 'Stok', 'rules' =&gt; 'trim|required|is_natural|less_than[100000]'),
+            array('field' =&gt; 'deskripsi', 'label' =&gt; 'Deskripsi', 'rules' =&gt; 'trim|required|min_length[20]|max_length[2000]'),
+        );
+    }
+
+    /**
+     * Daftar produk untuk panel dengan filter &amp; paginasi.
+     * $f: q, kategori_id, status ('aktif' | 'nonaktif' | 'habis' | 'unggulan'), halaman
+     * @return array(rows, total)
+     */
+    public function daftar(array $f)
+    {
+        $terapkan = function () use ($f) {
+            $this-&gt;db-&gt;from($this-&gt;table.' p')-&gt;join('kategori k', 'k.id = p.kategori_id');
+            if ( ! empty($f['q'])) $this-&gt;db-&gt;group_start()-&gt;like('p.nama', $f['q'])-&gt;or_like('p.slug', $f['q'])-&gt;group_end();
+            if ( ! empty($f['kategori_id'])) $this-&gt;db-&gt;where('p.kategori_id', (int) $f['kategori_id']);
+            switch (isset($f['status']) ? $f['status'] : '')
+            {
+                case 'aktif':    $this-&gt;db-&gt;where('p.aktif', 1); break;
+                case 'nonaktif': $this-&gt;db-&gt;where('p.aktif', 0); break;
+                case 'habis':    $this-&gt;db-&gt;where('p.stok', 0); break;
+                case 'unggulan': $this-&gt;db-&gt;where('p.unggulan', 1); break;
+            }
+        };
+
+        $terapkan();
+        $total = $this-&gt;db-&gt;count_all_results();
+
+        $halaman = max(1, (int) (isset($f['halaman']) ? $f['halaman'] : 1));
+        $terapkan();
+        $rows = $this-&gt;db-&gt;select('p.*, k.nama AS kategori, k.aktif AS kategori_aktif')
+            -&gt;order_by('p.updated_at IS NULL', 'ASC', FALSE)-&gt;order_by('COALESCE(p.updated_at, p.created_at)', 'DESC', FALSE)
+            -&gt;limit(self::PER_HALAMAN, ($halaman - 1) * self::PER_HALAMAN)
+            -&gt;get()-&gt;result();
+        return array($rows, $total);
+    }
+
+    public function cari($id)
+    {
+        return $this-&gt;db-&gt;get_where($this-&gt;table, array('id' =&gt; (int) $id))-&gt;row();
+    }
+
+    public function tambah(array $data)
+    {
+        $data['created_at'] = date('Y-m-d H:i:s');
+        $this-&gt;db-&gt;insert($this-&gt;table, $data);
+        return $this-&gt;db-&gt;insert_id();
+    }
+
+    public function ubah($id, array $data)
+    {
+        $data['updated_at'] = date('Y-m-d H:i:s');
+        return $this-&gt;db-&gt;update($this-&gt;table, $data, array('id' =&gt; (int) $id));
+    }
+
+    public function sudah_dipesan($id)
+    {
+        return $this-&gt;db-&gt;where('produk_id', (int) $id)-&gt;count_all_results('pesanan_item') &gt; 0;
+    }
+
+    public function hapus($id)
+    {
+        return $this-&gt;db-&gt;delete($this-&gt;table, array('id' =&gt; (int) $id));
+    }
+
+    public function slug_dipakai($slug, $kecuali = NULL)
+    {
+        $this-&gt;db-&gt;where('slug', $slug);
+        if ($kecuali) $this-&gt;db-&gt;where('id !=', (int) $kecuali);
+        return $this-&gt;db-&gt;count_all_results($this-&gt;table) &gt; 0;
+    }
+
+    /** Ringkasan untuk dashboard */
+    public function ringkasan($batas_stok)
+    {
+        return $this-&gt;db-&gt;select("COUNT(*) AS total, COALESCE(SUM(aktif = 1), 0) AS aktif, COALESCE(SUM(stok = 0), 0) AS habis,
+                COALESCE(SUM(stok &gt; 0 AND stok &lt;= ".(int) $batas_stok."), 0) AS menipis", FALSE)
+            -&gt;get($this-&gt;table)-&gt;row();
+    }
+
+    public function stok_menipis($batas, $limit = 6)
+    {
+        return $this-&gt;db-&gt;select('p.*, k.nama AS kategori')-&gt;from($this-&gt;table.' p')-&gt;join('kategori k', 'k.id = p.kategori_id')
+            -&gt;where('p.stok &lt;=', (int) $batas)-&gt;order_by('p.stok')-&gt;limit($limit)-&gt;get()-&gt;result();
+    }
+}</code></pre>
+<h3>controllers/panel/Produk.php — CRUD + upload foto</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * CRUD produk (admin) + upload foto.
+ *   GET       /panel/produk                 daftar (cari, filter kategori/status, paginasi)
+ *   GET/POST  /panel/produk/tambah          form tambah / simpan
+ *   GET/POST  /panel/produk/ubah/{id}       form ubah / simpan
+ *   POST      /panel/produk/hapus/{id}      hapus (produk yang pernah dipesan dinonaktifkan saja)
+ */
+class Produk extends Panel_Controller
+{
+    const UPLOAD_DIR = './assets/img/produk/';
+
+    public function __construct()
+    {
+        parent::__construct();
+        $this-&gt;load-&gt;model(array('produk_model', 'kategori_model'));
+    }
+
+    public function index()
+    {
+        $f = array(
+            'q'           =&gt; trim((string) $this-&gt;input-&gt;get('q', TRUE)),
+            'kategori_id' =&gt; (int) $this-&gt;input-&gt;get('kategori'),
+            'status'      =&gt; (string) $this-&gt;input-&gt;get('status', TRUE),
+            'halaman'     =&gt; (int) $this-&gt;input-&gt;get('hal') ?: 1,
+        );
+        list($rows, $total) = $this-&gt;produk_model-&gt;daftar($f);
+        $this-&gt;render('panel/produk/index', array(
+            'title'    =&gt; 'Produk — Panel ShopEase',
+            'produk'   =&gt; $rows,
+            'total'    =&gt; $total,
+            'f'        =&gt; $f,
+            'halaman'  =&gt; $f['halaman'],
+            'jml_hal'  =&gt; max(1, (int) ceil($total / Produk_model::PER_HALAMAN)),
+            'kategori' =&gt; $this-&gt;kategori_model-&gt;dropdown(),
+        ));
+    }
+
+    public function tambah()
+    {
+        $this-&gt;_form(NULL);
+    }
+
+    public function ubah($id = NULL)
+    {
+        $p = $this-&gt;produk_model-&gt;cari($id);
+        if ( ! $p) $this-&gt;tidak_ada();
+        $this-&gt;_form($p);
+    }
+
+    public function hapus($id = NULL)
+    {
+        $this-&gt;wajib_post();
+        $p = $this-&gt;produk_model-&gt;cari($id);
+        if ( ! $p) $this-&gt;tidak_ada();
+
+        if ($this-&gt;produk_model-&gt;sudah_dipesan($p-&gt;id))
+        {
+            // riwayat pesanan tetap utuh (item menyimpan nama &amp; harga), produk cukup disembunyikan
+            $this-&gt;produk_model-&gt;ubah($p-&gt;id, array('aktif' =&gt; 0, 'unggulan' =&gt; 0));
+            $this-&gt;sukses('"'.$p-&gt;nama.'" pernah dipesan sehingga tidak dihapus, tetapi dinonaktifkan dan disembunyikan dari toko.');
+        }
+        else
+        {
+            $this-&gt;produk_model-&gt;hapus($p-&gt;id);
+            $this-&gt;_hapus_foto($p-&gt;gambar);
+            $this-&gt;sukses('Produk "'.$p-&gt;nama.'" dihapus.');
+        }
+        redirect('panel/produk');
+    }
+
+    private function _form($p)
+    {
+        $upload_error = '';
+        if ($this-&gt;input-&gt;method() === 'post')
+        {
+            $this-&gt;form_validation-&gt;set_rules($this-&gt;produk_model-&gt;rules($p ? $p-&gt;id : NULL));
+            if ($this-&gt;form_validation-&gt;run())
+            {
+                $coret = trim((string) $this-&gt;input-&gt;post('harga_coret'));
+                $data = array(
+                    'nama'        =&gt; $this-&gt;input-&gt;post('nama', TRUE),
+                    'slug'        =&gt; $this-&gt;input-&gt;post('slug', TRUE),
+                    'kategori_id' =&gt; (int) $this-&gt;input-&gt;post('kategori_id'),
+                    'skala'       =&gt; $this-&gt;input-&gt;post('skala', TRUE),
+                    'bahan'       =&gt; $this-&gt;input-&gt;post('bahan', TRUE),
+                    'harga'       =&gt; (int) $this-&gt;input-&gt;post('harga'),
+                    'harga_coret' =&gt; $coret !== '' ? (int) $coret : NULL,
+                    'stok'        =&gt; (int) $this-&gt;input-&gt;post('stok'),
+                    'deskripsi'   =&gt; $this-&gt;input-&gt;post('deskripsi', TRUE),
+                    'aktif'       =&gt; $this-&gt;input-&gt;post('aktif') ? 1 : 0,
+                    'unggulan'    =&gt; $this-&gt;input-&gt;post('unggulan') ? 1 : 0,
+                );
+                $foto = $this-&gt;_upload($data['slug']);
+                if ($foto === FALSE)
+                {
+                    $upload_error = $this-&gt;upload-&gt;display_errors('', '');
+                }
+                elseif ( ! $p &amp;&amp; ! $foto)
+                {
+                    $upload_error = 'Pilih foto produk.';
+                }
+                else
+                {
+                    if ($foto)
+                    {
+                        if ($p) $this-&gt;_hapus_foto($p-&gt;gambar);
+                        $data['gambar'] = $foto;
+                    }
+                    $p ? $this-&gt;produk_model-&gt;ubah($p-&gt;id, $data) : $this-&gt;produk_model-&gt;tambah($data);
+                    $this-&gt;sukses('Produk "'.$data['nama'].'" disimpan.'.($p &amp;&amp; (int) $p-&gt;harga !== $data['harga']
+                        ? ' Harga berubah: pelanggan yang menyimpan produk ini di keranjang akan diminta menyetujui harga baru.' : ''));
+                    redirect('panel/produk');
+                }
+            }
+        }
+        $this-&gt;render('panel/produk/form', array(
+            'title'        =&gt; ($p ? 'Ubah' : 'Tambah').' produk — Panel ShopEase',
+            'p'            =&gt; $p,
+            'kategori'     =&gt; $this-&gt;kategori_model-&gt;dropdown(),
+            'upload_error' =&gt; $upload_error,
+        ));
+    }
+
+    /** @return string|null|false nama file, NULL bila tidak memilih file, FALSE bila gagal */
+    private function _upload($slug)
+    {
+        if (empty($_FILES['gambar']['name'])) return NULL;
+        $this-&gt;load-&gt;library('upload', array(
+            'upload_path'   =&gt; self::UPLOAD_DIR,
+            'allowed_types' =&gt; 'jpg|jpeg|png|webp',
+            'max_size'      =&gt; 2048,
+            'max_width'     =&gt; 3000,
+            'max_height'    =&gt; 3000,
+            'file_name'     =&gt; $slug.'-'.time(),
+        ));
+        return $this-&gt;upload-&gt;do_upload('gambar') ? $this-&gt;upload-&gt;data('file_name') : FALSE;
+    }
+
+    private function _hapus_foto($file)
+    {
+        $path = self::UPLOAD_DIR.basename((string) $file);
+        // foto bawaan (nama = slug.png dari data contoh) ikut dihapus juga; default.png tidak
+        if ($file &amp;&amp; $file !== 'default.png' &amp;&amp; is_file($path)) @unlink($path);
+    }
+}</code></pre>
+<h3>views/panel/produk/form.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+$v = function ($f, $d = '') use ($p) { return set_value($f, $p ? (string) $p-&gt;$f : $d); };
+$err = function ($f) { return form_error($f) ? ' is-invalid' : ''; };
+$msg = function ($f) { return form_error($f, '&lt;div class="invalid-feedback d-block"&gt;', '&lt;/div&gt;'); };
+?&gt;
+&lt;div class="breadcrumb-se"&gt;&lt;a href="&lt;?= site_url('panel/produk') ?&gt;"&gt;Produk&lt;/a&gt; / &lt;?= $p ? 'Ubah' : 'Tambah' ?&gt;&lt;/div&gt;
+&lt;h1 class="panel-judul"&gt;&lt;?= $p ? 'Ubah "'.html_escape($p-&gt;nama).'"' : 'Tambah produk' ?&gt;&lt;/h1&gt;
+
+&lt;?php if (validation_errors() || $upload_error): ?&gt;
+    &lt;div class="pesan pesan-galat" role="alert"&gt;Produk belum disimpan. &lt;?= $upload_error ? html_escape($upload_error) : 'Periksa kolom yang ditandai merah.' ?&gt;&lt;/div&gt;
+&lt;?php endif; ?&gt;
+
+&lt;?= form_open_multipart($p ? 'panel/produk/ubah/'.$p-&gt;id : 'panel/produk/tambah', array('novalidate' =&gt; 'novalidate')) ?&gt;
+&lt;div class="row g-4"&gt;
+    &lt;div class="col-xl-8"&gt;
+        &lt;section class="kotak"&gt;
+            &lt;div class="row g-3"&gt;
+                &lt;div class="col-md-7"&gt;
+                    &lt;label class="form-label" for="nama"&gt;Nama produk&lt;/label&gt;
+                    &lt;input class="form-control&lt;?= $err('nama') ?&gt;" id="nama" name="nama" value="&lt;?= $v('nama') ?&gt;" autofocus&gt;
+                    &lt;?= $msg('nama') ?&gt;
+                &lt;/div&gt;
+                &lt;div class="col-md-5"&gt;
+                    &lt;label class="form-label" for="kategori_id"&gt;Kategori&lt;/label&gt;
+                    &lt;?= form_dropdown('kategori_id', array('' =&gt; 'Pilih kategori') + $kategori, $v('kategori_id'), 'id="kategori_id" class="form-select'.$err('kategori_id').'"') ?&gt;
+                    &lt;?= $msg('kategori_id') ?&gt;
+                &lt;/div&gt;
+                &lt;div class="col-12"&gt;
+                    &lt;label class="form-label" for="slug"&gt;Slug URL&lt;/label&gt;
+                    &lt;div class="input-group"&gt;
+                        &lt;span class="input-group-text"&gt;/produk/&lt;/span&gt;
+                        &lt;input class="form-control&lt;?= $err('slug') ?&gt;" id="slug" name="slug" value="&lt;?= $v('slug') ?&gt;" data-slug-dari="nama"&gt;
+                    &lt;/div&gt;
+                    &lt;?= $msg('slug') ?&gt;
+                &lt;/div&gt;
+                &lt;div class="col-sm-4"&gt;
+                    &lt;label class="form-label" for="skala"&gt;Skala&lt;/label&gt;
+                    &lt;input class="form-control&lt;?= $err('skala') ?&gt;" id="skala" name="skala" value="&lt;?= $v('skala') ?&gt;" placeholder="1:87"&gt;
+                    &lt;?= $msg('skala') ?&gt;
+                &lt;/div&gt;
+                &lt;div class="col-sm-8"&gt;
+                    &lt;label class="form-label" for="bahan"&gt;Bahan&lt;/label&gt;
+                    &lt;input class="form-control&lt;?= $err('bahan') ?&gt;" id="bahan" name="bahan" value="&lt;?= $v('bahan') ?&gt;" placeholder="Diecast, resin, kayu jati…"&gt;
+                    &lt;?= $msg('bahan') ?&gt;
+                &lt;/div&gt;
+                &lt;div class="col-sm-4"&gt;
+                    &lt;label class="form-label" for="harga"&gt;Harga jual (Rp)&lt;/label&gt;
+                    &lt;input class="form-control&lt;?= $err('harga') ?&gt;" id="harga" name="harga" type="number" min="1" value="&lt;?= $v('harga') ?&gt;"&gt;
+                    &lt;?= $msg('harga') ?&gt;
+                &lt;/div&gt;
+                &lt;div class="col-sm-4"&gt;
+                    &lt;label class="form-label" for="harga_coret"&gt;Harga coret &lt;span class="text-steel"&gt;(opsional)&lt;/span&gt;&lt;/label&gt;
+                    &lt;input class="form-control&lt;?= $err('harga_coret') ?&gt;" id="harga_coret" name="harga_coret" type="number" min="1" value="&lt;?= $v('harga_coret') ?&gt;"&gt;
+                    &lt;?= $msg('harga_coret') ?&gt;
+                &lt;/div&gt;
+                &lt;div class="col-sm-4"&gt;
+                    &lt;label class="form-label" for="stok"&gt;Stok&lt;/label&gt;
+                    &lt;input class="form-control&lt;?= $err('stok') ?&gt;" id="stok" name="stok" type="number" min="0" value="&lt;?= $v('stok', '0') ?&gt;"&gt;
+                    &lt;?= $msg('stok') ?&gt;
+                &lt;/div&gt;
+                &lt;div class="col-12"&gt;
+                    &lt;label class="form-label" for="deskripsi"&gt;Deskripsi&lt;/label&gt;
+                    &lt;textarea class="form-control&lt;?= $err('deskripsi') ?&gt;" id="deskripsi" name="deskripsi" rows="4"&gt;&lt;?= $v('deskripsi') ?&gt;&lt;/textarea&gt;
+                    &lt;?= $msg('deskripsi') ?&gt;
+                &lt;/div&gt;
+            &lt;/div&gt;
+        &lt;/section&gt;
+    &lt;/div&gt;
+    &lt;div class="col-xl-4"&gt;
+        &lt;section class="kotak"&gt;
+            &lt;label class="form-label" for="gambar"&gt;Foto produk&lt;/label&gt;
+            &lt;img id="pratinjau" class="w-100 rounded-3 mb-2" src="&lt;?= base_url('assets/img/produk/'.($p ? $p-&gt;gambar : 'default.png')) ?&gt;" alt="Pratinjau foto produk"&gt;
+            &lt;input class="form-control&lt;?= $upload_error ? ' is-invalid' : '' ?&gt;" type="file" id="gambar" name="gambar" accept=".jpg,.jpeg,.png,.webp" data-pratinjau="pratinjau"&gt;
+            &lt;div class="form-text"&gt;JPG/PNG/WEBP, maks. 2 MB.&lt;?= $p ? ' Kosongkan bila tidak diganti.' : '' ?&gt;&lt;/div&gt;
+        &lt;/section&gt;
+        &lt;section class="kotak mt-3"&gt;
+            &lt;div class="form-check form-switch mb-2"&gt;
+                &lt;input class="form-check-input" type="checkbox" role="switch" id="aktif" name="aktif" value="1" &lt;?= set_checkbox('aktif', '1', $p ? (bool) $p-&gt;aktif : TRUE) ?&gt;&gt;
+                &lt;label class="form-check-label" for="aktif"&gt;Aktif dijual&lt;/label&gt;
+            &lt;/div&gt;
+            &lt;div class="form-check form-switch"&gt;
+                &lt;input class="form-check-input" type="checkbox" role="switch" id="unggulan" name="unggulan" value="1" &lt;?= set_checkbox('unggulan', '1', $p ? (bool) $p-&gt;unggulan : FALSE) ?&gt;&gt;
+                &lt;label class="form-check-label" for="unggulan"&gt;Unggulan (tampil di etalase beranda)&lt;/label&gt;
+            &lt;/div&gt;
+        &lt;/section&gt;
+        &lt;div class="d-flex gap-2 mt-3"&gt;
+            &lt;button type="submit" class="btn btn-se"&gt;Simpan produk&lt;/button&gt;
+            &lt;a class="btn btn-se btn-se-line" href="&lt;?= site_url('panel/produk') ?&gt;"&gt;Batal&lt;/a&gt;
+        &lt;/div&gt;
+    &lt;/div&gt;
+&lt;/div&gt;
+&lt;?= form_close() ?&gt;</code></pre>
+<p><i>[Sisipkan gambar: s10-04 sampai s10-12 — daftar kategori, validasi, kategori nonaktif, daftar produk, validasi produk, form + foto, produk tersimpan, tampil di toko, hapus produk yang pernah dipesan]</i></p>
+
+<h2>Bagian 3. Keranjang &amp; Harga yang Berubah</h2>
+<p>Keranjang tamu disimpan di session dan digabung ke database saat login. Keranjang pelanggan menyimpan harga saat produk dimasukkan; bila admin mengubah harga, harga lama dicoret dan checkout ditahan sampai pelanggan menyetujui harga baru.</p>
+<h3>models/Keranjang_model.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Keranjang pelanggan di database.
+ * Kolom harga menyimpan harga saat produk dimasukkan, sehingga perubahan harga oleh
+ * admin terlihat di keranjang dan pelanggan harus menyetujuinya sebelum checkout.
+ */
+class Keranjang_model extends CI_Model
+{
+    private $table = 'keranjang';
+    const MAKS_QTY = 10;
+
+    /**
+     * Isi keranjang beserta kondisi terkini tiap produk.
+     * Setiap baris punya -&gt;masalah (NULL bila aman) yang menahan checkout.
+     */
+    public function isi($user_id)
+    {
+        $rows = $this-&gt;db-&gt;select('c.id, c.qty, c.harga AS harga_disimpan, p.id AS produk_id, p.slug, p.nama, p.gambar, p.harga AS harga_kini,
+                p.stok, p.aktif AND k.aktif AS tersedia', FALSE)
+            -&gt;from($this-&gt;table.' c')
+            -&gt;join('produk p', 'p.id = c.produk_id')
+            -&gt;join('kategori k', 'k.id = p.kategori_id')
+            -&gt;where('c.user_id', (int) $user_id)-&gt;order_by('c.id')-&gt;get()-&gt;result();
+
+        foreach ($rows as $r)
+        {
+            $r-&gt;gambar = 'assets/img/produk/'.$r-&gt;gambar;
+            $r-&gt;harga_berubah = (int) $r-&gt;harga_disimpan !== (int) $r-&gt;harga_kini;
+            $r-&gt;subtotal = (int) $r-&gt;harga_kini * (int) $r-&gt;qty;
+            if ( ! $r-&gt;tersedia)                 $r-&gt;masalah = 'Produk sudah tidak dijual. Hapus dari keranjang.';
+            elseif ((int) $r-&gt;stok === 0)        $r-&gt;masalah = 'Stok habis.';
+            elseif ($r-&gt;qty &gt; $r-&gt;stok)          $r-&gt;masalah = 'Stok tinggal '.$r-&gt;stok.'. Kurangi jumlahnya.';
+            elseif ($r-&gt;harga_berubah)           $r-&gt;masalah = 'Harga berubah dari '.rupiah($r-&gt;harga_disimpan).'.';
+            else                                 $r-&gt;masalah = NULL;
+        }
+        return $rows;
+    }
+
+    public function jumlah($user_id)
+    {
+        $r = $this-&gt;db-&gt;select_sum('qty')-&gt;where('user_id', (int) $user_id)-&gt;get($this-&gt;table)-&gt;row();
+        return (int) $r-&gt;qty;
+    }
+
+    /** Tambah produk; bila sudah ada, jumlahnya ditambahkan (maks. stok &amp; MAKS_QTY) */
+    public function tambah($user_id, $produk, $qty)
+    {
+        $ada = $this-&gt;db-&gt;get_where($this-&gt;table, array('user_id' =&gt; (int) $user_id, 'produk_id' =&gt; (int) $produk-&gt;id))-&gt;row();
+        $baru = min(self::MAKS_QTY, (int) $produk-&gt;stok, ($ada ? (int) $ada-&gt;qty : 0) + max(1, (int) $qty));
+        if ($ada)
+        {
+            $this-&gt;db-&gt;update($this-&gt;table, array('qty' =&gt; $baru), array('id' =&gt; $ada-&gt;id));
+        }
+        else
+        {
+            $this-&gt;db-&gt;insert($this-&gt;table, array('user_id' =&gt; (int) $user_id, 'produk_id' =&gt; (int) $produk-&gt;id, 'qty' =&gt; $baru,
+                'harga' =&gt; (int) $produk-&gt;harga_akhir, 'created_at' =&gt; date('Y-m-d H:i:s')));
+        }
+        return $baru;
+    }
+
+    public function ubah_qty($user_id, $produk_id, $qty)
+    {
+        $qty = (int) $qty;
+        if ($qty &lt;= 0) return $this-&gt;hapus($user_id, $produk_id);
+        return $this-&gt;db-&gt;update($this-&gt;table, array('qty' =&gt; min(self::MAKS_QTY, $qty)),
+            array('user_id' =&gt; (int) $user_id, 'produk_id' =&gt; (int) $produk_id));
+    }
+
+    public function hapus($user_id, $produk_id)
+    {
+        return $this-&gt;db-&gt;delete($this-&gt;table, array('user_id' =&gt; (int) $user_id, 'produk_id' =&gt; (int) $produk_id));
+    }
+
+    public function kosongkan($user_id)
+    {
+        return $this-&gt;db-&gt;delete($this-&gt;table, array('user_id' =&gt; (int) $user_id));
+    }
+
+    /** Pelanggan menyetujui harga terbaru: harga tersimpan disamakan dengan harga produk sekarang */
+    public function setujui_harga($user_id)
+    {
+        $this-&gt;db-&gt;query('UPDATE keranjang c JOIN produk p ON p.id = c.produk_id SET c.harga = p.harga
+            WHERE c.user_id = ? AND c.harga &lt;&gt; p.harga', array((int) $user_id));
+        return $this-&gt;db-&gt;affected_rows();
+    }
+}</code></pre>
+<p><i>[Sisipkan gambar: s10-02 dan s10-15]</i></p>
+
+<h2>Bagian 4. Buku Alamat</h2>
+<p>Pelanggan yang punya alamat selalu punya tepat satu alamat utama: alamat pertama otomatis utama, mengganti alamat utama dilakukan dalam satu transaksi, dan menghapus alamat utama membuat alamat tertua menggantikannya.</p>
+<h3>models/Alamat_model.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Buku alamat pelanggan.
+ * Aturan: setiap pelanggan yang punya alamat selalu punya tepat satu alamat utama.
+ */
+class Alamat_model extends CI_Model
+{
+    private $table = 'alamat';
+    const MAKS = 5;
+
+    public function rules()
+    {
+        return array(
+            array('field' =&gt; 'label', 'label' =&gt; 'Label', 'rules' =&gt; 'trim|required|max_length[30]',
+                'errors' =&gt; array('required' =&gt; 'Beri label alamat, misalnya Rumah atau Kantor.')),
+            array('field' =&gt; 'penerima', 'label' =&gt; 'Nama penerima', 'rules' =&gt; 'trim|required|min_length[3]|max_length[100]'),
+            array('field' =&gt; 'telepon', 'label' =&gt; 'Nomor HP', 'rules' =&gt; array('trim', 'required', 'regex_match[/^(\+62|62|0)8[0-9]{7,11}$/]'),
+                'errors' =&gt; array('regex_match' =&gt; 'Nomor HP harus diawali 08 atau +628, 10–14 digit.')),
+            array('field' =&gt; 'alamat', 'label' =&gt; 'Alamat', 'rules' =&gt; 'trim|required|min_length[10]|max_length[255]',
+                'errors' =&gt; array('min_length' =&gt; 'Alamat terlalu pendek. Tulis nama jalan, nomor rumah, dan RT/RW bila ada.')),
+            array('field' =&gt; 'kota', 'label' =&gt; 'Kota/kabupaten', 'rules' =&gt; 'trim|required|max_length[60]'),
+            array('field' =&gt; 'kode_pos', 'label' =&gt; 'Kode pos', 'rules' =&gt; 'trim|required|exact_length[5]|numeric',
+                'errors' =&gt; array('exact_length' =&gt; 'Kode pos terdiri dari 5 angka.', 'numeric' =&gt; 'Kode pos terdiri dari 5 angka.')),
+        );
+    }
+
+    public function milik($user_id)
+    {
+        return $this-&gt;db-&gt;where('user_id', (int) $user_id)-&gt;order_by('utama', 'DESC')-&gt;order_by('id')-&gt;get($this-&gt;table)-&gt;result();
+    }
+
+    /** Alamat dicari selalu bersama pemiliknya; milik orang lain dianggap tidak ada */
+    public function cari_milik($id, $user_id)
+    {
+        return $this-&gt;db-&gt;get_where($this-&gt;table, array('id' =&gt; (int) $id, 'user_id' =&gt; (int) $user_id))-&gt;row();
+    }
+
+    public function utama($user_id)
+    {
+        return $this-&gt;db-&gt;get_where($this-&gt;table, array('user_id' =&gt; (int) $user_id, 'utama' =&gt; 1))-&gt;row();
+    }
+
+    public function jumlah($user_id)
+    {
+        return $this-&gt;db-&gt;where('user_id', (int) $user_id)-&gt;count_all_results($this-&gt;table);
+    }
+
+    /** Alamat pertama otomatis menjadi alamat utama */
+    public function tambah($user_id, array $data)
+    {
+        $data['user_id'] = (int) $user_id;
+        $data['utama'] = $this-&gt;jumlah($user_id) === 0 ? 1 : 0;
+        $data['created_at'] = date('Y-m-d H:i:s');
+        $this-&gt;db-&gt;insert($this-&gt;table, $data);
+        return $this-&gt;db-&gt;insert_id();
+    }
+
+    public function ubah($id, $user_id, array $data)
+    {
+        $data['updated_at'] = date('Y-m-d H:i:s');
+        return $this-&gt;db-&gt;update($this-&gt;table, $data, array('id' =&gt; (int) $id, 'user_id' =&gt; (int) $user_id));
+    }
+
+    /** Semua alamat dimatikan lalu satu dinyalakan, dalam satu transaksi */
+    public function jadikan_utama($id, $user_id)
+    {
+        $this-&gt;db-&gt;trans_start();
+        $this-&gt;db-&gt;update($this-&gt;table, array('utama' =&gt; 0), array('user_id' =&gt; (int) $user_id));
+        $this-&gt;db-&gt;update($this-&gt;table, array('utama' =&gt; 1), array('id' =&gt; (int) $id, 'user_id' =&gt; (int) $user_id));
+        $this-&gt;db-&gt;trans_complete();
+        return $this-&gt;db-&gt;trans_status();
+    }
+
+    /** Jika yang dihapus alamat utama, alamat tertua yang tersisa menggantikannya */
+    public function hapus($alamat)
+    {
+        $this-&gt;db-&gt;trans_start();
+        $this-&gt;db-&gt;delete($this-&gt;table, array('id' =&gt; (int) $alamat-&gt;id));
+        if ($alamat-&gt;utama)
+        {
+            $pengganti = $this-&gt;db-&gt;where('user_id', (int) $alamat-&gt;user_id)-&gt;order_by('id')-&gt;limit(1)-&gt;get($this-&gt;table)-&gt;row();
+            if ($pengganti) $this-&gt;db-&gt;update($this-&gt;table, array('utama' =&gt; 1), array('id' =&gt; $pengganti-&gt;id));
+        }
+        $this-&gt;db-&gt;trans_complete();
+        return $this-&gt;db-&gt;trans_status();
+    }
+
+    public static function teks($a)
+    {
+        return $a-&gt;alamat.', '.$a-&gt;kota.' '.$a-&gt;kode_pos;
+    }
+}</code></pre>
+<h3>controllers/Alamat.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Buku alamat pelanggan (CRUD). URL /akun/alamat/... lihat config/routes.php.
+ *   GET       /akun/alamat               daftar + form tambah
+ *   POST      /akun/alamat/tambah        simpan alamat baru
+ *   GET/POST  /akun/alamat/{id}/ubah     form ubah / simpan perubahan
+ *   POST      /akun/alamat/{id}/utama    jadikan alamat utama
+ *   POST      /akun/alamat/{id}/hapus    hapus
+ */
+class Alamat extends MY_Controller
+{
+    public function __construct()
+    {
+        parent::__construct();
+        $this-&gt;load-&gt;model('alamat_model');
+    }
+
+    public function index()
+    {
+        $this-&gt;render('akun/alamat', array(
+            'title'  =&gt; 'Buku alamat — ShopEase',
+            'alamat' =&gt; $this-&gt;alamat_model-&gt;milik($this-&gt;_uid()),
+            'maks'   =&gt; Alamat_model::MAKS,
+            'kembali_checkout' =&gt; $this-&gt;input-&gt;get('dari') === 'checkout',
+        ));
+    }
+
+    public function tambah()
+    {
+        $this-&gt;wajib_post();
+        if ($this-&gt;alamat_model-&gt;jumlah($this-&gt;_uid()) &gt;= Alamat_model::MAKS)
+        {
+            $this-&gt;galat('Buku alamat sudah berisi '.Alamat_model::MAKS.' alamat. Hapus salah satu untuk menambah yang baru.');
+            redirect('akun/alamat');
+        }
+        $this-&gt;form_validation-&gt;set_rules($this-&gt;alamat_model-&gt;rules());
+        if ( ! $this-&gt;form_validation-&gt;run())
+        {
+            return $this-&gt;index();
+        }
+        $this-&gt;alamat_model-&gt;tambah($this-&gt;_uid(), $this-&gt;_input());
+        $this-&gt;sukses('Alamat "'.$this-&gt;input-&gt;post('label', TRUE).'" ditambahkan.');
+        redirect($this-&gt;input-&gt;post('dari') === 'checkout' ? 'checkout' : 'akun/alamat');
+    }
+
+    public function ubah($id = NULL)
+    {
+        $a = $this-&gt;_milik($id);
+        if ($this-&gt;input-&gt;method() === 'post')
+        {
+            $this-&gt;form_validation-&gt;set_rules($this-&gt;alamat_model-&gt;rules());
+            if ($this-&gt;form_validation-&gt;run())
+            {
+                $this-&gt;alamat_model-&gt;ubah($a-&gt;id, $this-&gt;_uid(), $this-&gt;_input());
+                $this-&gt;sukses('Alamat "'.$this-&gt;input-&gt;post('label', TRUE).'" diperbarui.');
+                redirect('akun/alamat');
+            }
+        }
+        $this-&gt;render('akun/alamat_ubah', array('title' =&gt; 'Ubah alamat — ShopEase', 'a' =&gt; $a));
+    }
+
+    public function utama($id = NULL)
+    {
+        $this-&gt;wajib_post();
+        $a = $this-&gt;_milik($id);
+        $this-&gt;alamat_model-&gt;jadikan_utama($a-&gt;id, $this-&gt;_uid());
+        $this-&gt;sukses('"'.$a-&gt;label.'" sekarang alamat utama dan otomatis terpilih saat checkout.');
+        redirect('akun/alamat');
+    }
+
+    public function hapus($id = NULL)
+    {
+        $this-&gt;wajib_post();
+        $a = $this-&gt;_milik($id);
+        $this-&gt;alamat_model-&gt;hapus($a);
+        // pesanan lama tidak terpengaruh: pesanan menyimpan salinan teks alamat
+        $this-&gt;sukses('Alamat "'.$a-&gt;label.'" dihapus.'.($a-&gt;utama ? ' Alamat utama dipindah ke alamat lain.' : ''));
+        redirect('akun/alamat');
+    }
+
+    private function _input()
+    {
+        $data = array();
+        foreach (array('label', 'penerima', 'telepon', 'alamat', 'kota', 'kode_pos') as $f)
+        {
+            $data[$f] = $this-&gt;input-&gt;post($f, TRUE);
+        }
+        return $data;
+    }
+
+    private function _uid()
+    {
+        return $this-&gt;auth-&gt;user()-&gt;id_user;
+    }
+
+    /** Alamat milik orang lain dijawab 404 agar ID tidak bisa ditebak satu per satu */
+    private function _milik($id)
+    {
+        $a = $this-&gt;alamat_model-&gt;cari_milik((int) $id, $this-&gt;_uid());
+        if ( ! $a) $this-&gt;tidak_ada();
+        return $a;
+    }
+}</code></pre>
+<p><i>[Sisipkan gambar: s10-16 sampai s10-18]</i></p>
+
+<h2>Bagian 5. Alur Pesanan &amp; Riwayat Status</h2>
+<p>Semua perpindahan status didefinisikan di satu tabel transisi yang juga memuat peran yang boleh menjalankannya. <code>_pindah()</code> adalah satu-satunya tempat status berubah dan riwayat dicatat di transaksi yang sama.</p>
+<h3>libraries/Alur_pesanan.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Alur pesanan ShopEase.
+ * Semua perubahan status lewat pindah(), yang (1) memeriksa tabel TRANSISI, termasuk
+ * peran yang boleh menjalankan langkah itu, dan (2) mencatat riwayat di transaksi yang sama.
+ * Jadi tidak ada controller yang perlu ingat menulis riwayat, dan riwayat tidak mungkin
+ * berbeda dengan status pesanan.
+ */
+class Alur_pesanan
+{
+    /** aksi =&gt; array(dari status, ke status, peran yang boleh) */
+    const TRANSISI = array(
+        'bayar'           =&gt; array(array('menunggu_pembayaran'), 'menunggu_verifikasi', array('customer')),
+        'terima'          =&gt; array(array('menunggu_verifikasi'), 'diproses', array('admin')),
+        'tolak'           =&gt; array(array('menunggu_verifikasi'), 'menunggu_pembayaran', array('admin')),
+        'kirim'           =&gt; array(array('diproses'), 'dikirim', array('operator', 'admin')),
+        'selesai'         =&gt; array(array('dikirim'), 'selesai', array('customer', 'operator', 'admin')),
+        'batal_pelanggan' =&gt; array(array('menunggu_pembayaran'), 'dibatalkan', array('customer')),
+        'batal_admin'     =&gt; array(array('menunggu_pembayaran', 'menunggu_verifikasi', 'diproses'), 'dibatalkan', array('admin')),
+    );
+
+    /** @var CI_Controller */
+    protected $CI;
+
+    public function __construct()
+    {
+        $this-&gt;CI =&amp; get_instance();
+        $this-&gt;CI-&gt;load-&gt;model(array('pesanan_model', 'riwayat_model', 'pengaturan_model', 'keranjang_model'));
+    }
+
+    /** Untuk view: apakah tombol aksi ini boleh ditampilkan */
+    public static function boleh($aksi, $status, $peran)
+    {
+        $t = self::TRANSISI[$aksi];
+        return in_array($status, $t[0], TRUE) &amp;&amp; in_array($peran, $t[2], TRUE);
+    }
+
+    /* ================= checkout ================= */
+
+    /**
+     * Buat pesanan dari keranjang pelanggan dalam satu transaksi.
+     * @return string kode pesanan
+     * @throws RuntimeException berisi pesan yang aman ditampilkan ke pelanggan
+     */
+    public function checkout($user, $alamat, $kurir, $catatan)
+    {
+        $db = $this-&gt;CI-&gt;db;
+        $peng = $this-&gt;CI-&gt;pengaturan_model;
+        if ( ! $peng-&gt;checkout_siap())
+        {
+            throw new RuntimeException('Checkout belum dibuka karena toko belum mengatur rekening tujuan pembayaran.');
+        }
+        if ( ! in_array($kurir, $peng-&gt;kurir(), TRUE))
+        {
+            throw new RuntimeException('Pilih kurir pengiriman.');
+        }
+
+        $db-&gt;trans_begin();
+        try
+        {
+            $keranjang = $db-&gt;get_where('keranjang', array('user_id' =&gt; (int) $user-&gt;id_user))-&gt;result();
+            if ( ! $keranjang) throw new RuntimeException('Keranjangmu kosong.');
+
+            $subtotal = 0;
+            $baris = array();
+            foreach ($keranjang as $k)
+            {
+                // kunci baris produk agar stok tidak dipakai dua pesanan sekaligus
+                $p = $db-&gt;query('SELECT p.*, k.aktif AS kategori_aktif FROM produk p JOIN kategori k ON k.id = p.kategori_id
+                    WHERE p.id = ? FOR UPDATE', array($k-&gt;produk_id))-&gt;row();
+                if ( ! $p || ! $p-&gt;aktif || ! $p-&gt;kategori_aktif) throw new RuntimeException('Ada produk di keranjang yang sudah tidak dijual. Periksa keranjang.');
+                if ($k-&gt;qty &gt; $p-&gt;stok) throw new RuntimeException('Stok "'.$p-&gt;nama.'" tinggal '.$p-&gt;stok.'. Periksa keranjang.');
+                // harga bisa diubah admin setelah barang masuk keranjang: pelanggan harus menyetujuinya dulu
+                if ((int) $p-&gt;harga !== (int) $k-&gt;harga)
+                {
+                    throw new RuntimeException('Harga "'.$p-&gt;nama.'" berubah dari '.rupiah($k-&gt;harga).' menjadi '.rupiah($p-&gt;harga).'. Setujui harga baru di keranjang.');
+                }
+                $baris[] = array($p, (int) $k-&gt;qty);
+                $subtotal += (int) $p-&gt;harga * (int) $k-&gt;qty;
+            }
+
+            $ongkir = $peng-&gt;ongkir($subtotal);
+            $now = date('Y-m-d H:i:s');
+            $db-&gt;insert('pesanan', array(
+                'kode' =&gt; uniqid('tmp'), 'user_id' =&gt; (int) $user-&gt;id_user, 'status' =&gt; 'menunggu_pembayaran',
+                'penerima' =&gt; $alamat-&gt;penerima, 'telepon' =&gt; $alamat-&gt;telepon, 'alamat_kirim' =&gt; Alamat_model::teks($alamat),
+                'kurir' =&gt; $kurir, 'subtotal' =&gt; $subtotal, 'ongkir' =&gt; $ongkir, 'total' =&gt; $subtotal + $ongkir,
+                'catatan' =&gt; $catatan !== '' ? mb_substr($catatan, 0, 255) : NULL, 'created_at' =&gt; $now,
+            ));
+            $id = $db-&gt;insert_id();
+            $kode = 'SE'.date('ymd').'-'.str_pad($id, 4, '0', STR_PAD_LEFT);
+            $db-&gt;update('pesanan', array('kode' =&gt; $kode), array('id' =&gt; $id));
+
+            foreach ($baris as $b)
+            {
+                list($p, $qty) = $b;
+                $db-&gt;insert('pesanan_item', array('pesanan_id' =&gt; $id, 'produk_id' =&gt; $p-&gt;id, 'nama_produk' =&gt; $p-&gt;nama,
+                    'harga' =&gt; $p-&gt;harga, 'qty' =&gt; $qty, 'subtotal' =&gt; $p-&gt;harga * $qty));
+                // stok langsung dipesan; dikembalikan bila pesanan dibatalkan
+                $db-&gt;set('stok', 'stok - '.(int) $qty, FALSE)-&gt;where('id', $p-&gt;id)-&gt;update('produk');
+            }
+            $db-&gt;delete('keranjang', array('user_id' =&gt; (int) $user-&gt;id_user));
+            $this-&gt;CI-&gt;riwayat_model-&gt;catat($id, NULL, 'menunggu_pembayaran', $user-&gt;id_user, NULL);
+
+            if ($db-&gt;trans_status() === FALSE) throw new RuntimeException('Pesanan gagal disimpan. Coba lagi.');
+            $db-&gt;trans_commit();
+            return $kode;
+        }
+        catch (Exception $e)
+        {
+            $db-&gt;trans_rollback();
+            throw $e;
+        }
+    }
+
+    /* ================= pembayaran ================= */
+
+    public function unggah_bukti($pesanan, $user, $bank, $pengirim, $jumlah, $file)
+    {
+        return $this-&gt;_transaksi(function ($db) use ($pesanan, $user, $bank, $pengirim, $jumlah, $file) {
+            $db-&gt;insert('pembayaran', array('pesanan_id' =&gt; $pesanan-&gt;id, 'bank_tujuan' =&gt; $bank, 'nama_pengirim' =&gt; $pengirim,
+                'jumlah' =&gt; (int) $jumlah, 'bukti' =&gt; $file, 'status' =&gt; 'menunggu', 'created_at' =&gt; date('Y-m-d H:i:s')));
+            $this-&gt;_pindah($pesanan-&gt;id, 'bayar', $user-&gt;id_user, 'customer', 'Transfer '.$bank.' a.n. '.$pengirim);
+        });
+    }
+
+    public function verifikasi($pembayaran, $admin, $terima, $alasan = '')
+    {
+        return $this-&gt;_transaksi(function ($db) use ($pembayaran, $admin, $terima, $alasan) {
+            $b = $db-&gt;query('SELECT * FROM pembayaran WHERE id = ? FOR UPDATE', array($pembayaran-&gt;id))-&gt;row();
+            if ( ! $b || $b-&gt;status !== 'menunggu') throw new RuntimeException('Pembayaran ini sudah diperiksa.');
+            $db-&gt;update('pembayaran', array('status' =&gt; $terima ? 'diterima' : 'ditolak', 'alasan' =&gt; $terima ? NULL : $alasan,
+                'diverifikasi_oleh' =&gt; $admin-&gt;id_user, 'diverifikasi_at' =&gt; date('Y-m-d H:i:s')), array('id' =&gt; $b-&gt;id));
+            if ($terima)
+            {
+                $this-&gt;_pindah($b-&gt;pesanan_id, 'terima', $admin-&gt;id_user, 'admin', 'Pembayaran diterima');
+                $this-&gt;_ubah_terjual($b-&gt;pesanan_id, +1);
+            }
+            else
+            {
+                $this-&gt;_pindah($b-&gt;pesanan_id, 'tolak', $admin-&gt;id_user, 'admin', 'Bukti ditolak: '.$alasan);
+            }
+        });
+    }
+
+    /* ================= pengiriman ================= */
+
+    public function kirim($pesanan, $oleh, $resi)
+    {
+        return $this-&gt;_transaksi(function ($db) use ($pesanan, $oleh, $resi) {
+            $db-&gt;update('pesanan', array('resi' =&gt; $resi), array('id' =&gt; $pesanan-&gt;id));
+            $this-&gt;_pindah($pesanan-&gt;id, 'kirim', $oleh-&gt;id_user, $oleh-&gt;role, $pesanan-&gt;kurir.' '.$resi);
+        });
+    }
+
+    public function selesai($pesanan, $oleh)
+    {
+        return $this-&gt;_transaksi(function () use ($pesanan, $oleh) {
+            $this-&gt;_pindah($pesanan-&gt;id, 'selesai', $oleh-&gt;id_user, $oleh-&gt;role, $oleh-&gt;role === 'customer' ? 'Barang diterima' : 'Ditandai selesai oleh petugas');
+        });
+    }
+
+    /* ================= pembatalan ================= */
+
+    public function batal($pesanan, $oleh, $alasan = '')
+    {
+        $aksi = $oleh-&gt;role === 'admin' ? 'batal_admin' : 'batal_pelanggan';
+        return $this-&gt;_transaksi(function ($db) use ($pesanan, $oleh, $aksi, $alasan) {
+            $dari = $this-&gt;_pindah($pesanan-&gt;id, $aksi, $oleh-&gt;id_user, $oleh-&gt;role,
+                ($oleh-&gt;role === 'admin' ? 'Dibatalkan admin' : 'Dibatalkan pelanggan').($alasan !== '' ? ': '.$alasan : '').', stok dikembalikan');
+            foreach ($this-&gt;CI-&gt;pesanan_model-&gt;items($pesanan-&gt;id) as $it)
+            {
+                if ($it-&gt;produk_id) $db-&gt;set('stok', 'stok + '.(int) $it-&gt;qty, FALSE)-&gt;where('id', $it-&gt;produk_id)-&gt;update('produk');
+            }
+            if ($dari === 'diproses') $this-&gt;_ubah_terjual($pesanan-&gt;id, -1);
+            $db-&gt;update('pembayaran', array('status' =&gt; 'ditolak', 'alasan' =&gt; 'Pesanan dibatalkan'), array('pesanan_id' =&gt; $pesanan-&gt;id, 'status' =&gt; 'menunggu'));
+        });
+    }
+
+    /* ================= internal ================= */
+
+    /**
+     * Satu-satunya tempat status pesanan berubah.
+     * @return string status asal
+     */
+    private function _pindah($pesanan_id, $aksi, $oleh_id, $peran, $catatan)
+    {
+        $row = $this-&gt;CI-&gt;db-&gt;query('SELECT status FROM pesanan WHERE id = ? FOR UPDATE', array($pesanan_id))-&gt;row();
+        if ( ! $row) throw new RuntimeException('Pesanan tidak ditemukan.');
+        list($dari_boleh, $ke, $peran_boleh) = self::TRANSISI[$aksi];
+        if ( ! in_array($row-&gt;status, $dari_boleh, TRUE))
+        {
+            throw new RuntimeException('Pesanan berstatus "'.Pesanan_model::STATUS[$row-&gt;status][0].'" tidak bisa diproses dengan langkah ini.');
+        }
+        if ( ! in_array($peran, $peran_boleh, TRUE))
+        {
+            throw new RuntimeException('Peranmu tidak boleh menjalankan langkah ini.');
+        }
+        $this-&gt;CI-&gt;db-&gt;update('pesanan', array('status' =&gt; $ke, 'updated_at' =&gt; date('Y-m-d H:i:s')), array('id' =&gt; $pesanan_id));
+        $this-&gt;CI-&gt;riwayat_model-&gt;catat($pesanan_id, $row-&gt;status, $ke, $oleh_id, $catatan);
+        return $row-&gt;status;
+    }
+
+    private function _ubah_terjual($pesanan_id, $arah)
+    {
+        foreach ($this-&gt;CI-&gt;pesanan_model-&gt;items($pesanan_id) as $it)
+        {
+            if ( ! $it-&gt;produk_id) continue;
+            $ekspresi = $arah &gt; 0 ? 'terjual + '.(int) $it-&gt;qty : 'GREATEST(terjual - '.(int) $it-&gt;qty.', 0)';
+            $this-&gt;CI-&gt;db-&gt;set('terjual', $ekspresi, FALSE)-&gt;where('id', $it-&gt;produk_id)-&gt;update('produk');
+        }
+    }
+
+    /** Jalankan $fn dalam transaksi; RuntimeException diteruskan setelah rollback */
+    private function _transaksi($fn)
+    {
+        $db = $this-&gt;CI-&gt;db;
+        $db-&gt;trans_begin();
+        try
+        {
+            $fn($db);
+            if ($db-&gt;trans_status() === FALSE) throw new RuntimeException('Perubahan gagal disimpan. Coba lagi.');
+            $db-&gt;trans_commit();
+            return TRUE;
+        }
+        catch (Exception $e)
+        {
+            $db-&gt;trans_rollback();
+            throw $e;
+        }
+    }
+}</code></pre>
+<h3>controllers/Checkout.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Checkout (khusus pelanggan, dijaga peta akses).
+ * GET  /checkout  ringkasan + pilih alamat &amp; kurir
+ * POST /checkout  buat pesanan lewat Alur_pesanan::checkout()
+ */
+class Checkout extends MY_Controller
+{
+    public function __construct()
+    {
+        parent::__construct();
+        $this-&gt;load-&gt;model('alamat_model');
+        $this-&gt;load-&gt;library('alur_pesanan');
+    }
+
+    public function index()
+    {
+        $u = $this-&gt;auth-&gt;user();
+        $isi = $this-&gt;keranjang_model-&gt;isi($u-&gt;id_user);
+
+        // lapis 2: halaman checkout tidak bisa dibuka bila keranjang belum siap
+        if ( ! $isi) redirect('keranjang');
+        if ( ! $this-&gt;pengaturan_model-&gt;checkout_siap())
+        {
+            $this-&gt;galat('Checkout belum dibuka karena toko belum mengatur rekening tujuan pembayaran.');
+            redirect('keranjang');
+        }
+        if (array_filter($isi, function ($r) { return $r-&gt;masalah !== NULL; }))
+        {
+            $this-&gt;galat('Perbaiki baris yang ditandai di keranjang sebelum checkout.');
+            redirect('keranjang');
+        }
+
+        $alamat = $this-&gt;alamat_model-&gt;milik($u-&gt;id_user);
+
+        if ($this-&gt;input-&gt;method() === 'post')
+        {
+            $a = $this-&gt;alamat_model-&gt;cari_milik((int) $this-&gt;input-&gt;post('alamat_id'), $u-&gt;id_user);
+            if ( ! $a)
+            {
+                $this-&gt;galat($alamat ? 'Pilih alamat pengiriman.' : 'Tambahkan alamat pengiriman dulu di buku alamat.');
+                redirect('checkout');
+            }
+            try
+            {
+                // lapis 3: diperiksa ulang di dalam transaksi (stok, harga, produk aktif, rekening)
+                $kode = $this-&gt;alur_pesanan-&gt;checkout($u, $a, (string) $this-&gt;input-&gt;post('kurir'),
+                    trim(strip_tags((string) $this-&gt;input-&gt;post('catatan'))));
+                $this-&gt;sukses('Pesanan '.$kode.' dibuat. Silakan transfer lalu unggah bukti pembayaran.');
+                redirect('pesanan/'.$kode);
+            }
+            catch (RuntimeException $e)
+            {
+                $this-&gt;galat($e-&gt;getMessage());
+                redirect(strpos($e-&gt;getMessage(), 'keranjang') !== FALSE ? 'keranjang' : 'checkout');
+            }
+        }
+
+        $subtotal = array_sum(array_column($isi, 'subtotal'));
+        $this-&gt;render('checkout/index', array(
+            'title'    =&gt; 'Checkout — ShopEase',
+            'isi'      =&gt; $isi,
+            'alamat'   =&gt; $alamat,
+            'kurir'    =&gt; $this-&gt;pengaturan_model-&gt;kurir(),
+            'subtotal' =&gt; $subtotal,
+            'ongkir'   =&gt; $this-&gt;pengaturan_model-&gt;ongkir($subtotal),
+            'gratis'   =&gt; (int) $this-&gt;pengaturan_model-&gt;nilai('gratis_ongkir'),
+        ));
+    }
+}</code></pre>
+<h3>controllers/panel/Pesanan.php — antrean gudang</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Pesanan di panel.
+ * Admin melihat semua status. Staf gudang hanya melihat antrean yang sudah dibayar
+ * (Diproses, Dikirim, Selesai); pesanan lain dijawab 404 walau dibuka langsung lewat URL.
+ *   GET  /panel/pesanan               daftar (filter status, cari)
+ *   GET  /panel/pesanan/lihat/{id}    detail + linimasa
+ *   POST /panel/pesanan/kirim/{id}    input resi            (gudang, admin)
+ *   POST /panel/pesanan/selesai/{id}  tandai selesai        (gudang, admin)
+ *   POST /panel/pesanan/batal/{id}    batalkan              (admin)
+ *   GET  /panel/pesanan/bukti/{id}    file bukti transfer   (admin)
+ */
+class Pesanan extends Panel_Controller
+{
+    public function __construct()
+    {
+        parent::__construct();
+        $this-&gt;load-&gt;model('riwayat_model');
+        $this-&gt;load-&gt;library('alur_pesanan');
+    }
+
+    public function index()
+    {
+        $boleh = Pesanan_model::status_untuk($this-&gt;auth-&gt;peran());
+        $f = array(
+            'status'  =&gt; (string) $this-&gt;input-&gt;get('status', TRUE),
+            'q'       =&gt; trim((string) $this-&gt;input-&gt;get('q', TRUE)),
+            'halaman' =&gt; (int) $this-&gt;input-&gt;get('hal') ?: 1,
+        );
+        list($rows, $total) = $this-&gt;pesanan_model-&gt;daftar_panel($boleh, $f);
+        $this-&gt;render('panel/pesanan/index', array(
+            'title'      =&gt; ($this-&gt;auth-&gt;peran() === 'admin' ? 'Pesanan' : 'Antrean pengiriman').' — Panel ShopEase',
+            'pesanan'    =&gt; $rows,
+            'per_status' =&gt; $this-&gt;pesanan_model-&gt;hitung_per_status($boleh),
+            'f'          =&gt; $f,
+            'total'      =&gt; $total,
+            'jml_hal'    =&gt; max(1, (int) ceil($total / Pesanan_model::PER_HALAMAN)),
+        ));
+    }
+
+    public function lihat($id = NULL)
+    {
+        $o = $this-&gt;_cari($id);
+        $this-&gt;render('panel/pesanan/lihat', array(
+            'title'      =&gt; 'Pesanan '.$o-&gt;kode.' — Panel ShopEase',
+            'o'          =&gt; $o,
+            'items'      =&gt; $this-&gt;pesanan_model-&gt;items($o-&gt;id),
+            'riwayat'    =&gt; $this-&gt;riwayat_model-&gt;milik_pesanan($o-&gt;id),
+            'pembayaran' =&gt; $this-&gt;auth-&gt;peran() === 'admin' ? $this-&gt;pembayaran_model-&gt;milik_pesanan($o-&gt;id) : array(),
+        ));
+    }
+
+    public function kirim($id = NULL)
+    {
+        $this-&gt;_aksi($id, function ($o) {
+            $resi = strtoupper(trim(preg_replace('/\s+/', ' ', (string) $this-&gt;input-&gt;post('resi'))));
+            if ( ! preg_match('/^[A-Z0-9 \-]{6,30}$/', $resi))
+            {
+                throw new RuntimeException('Nomor resi 6–30 karakter, hanya huruf, angka, spasi, atau tanda hubung.');
+            }
+            $this-&gt;alur_pesanan-&gt;kirim($o, $this-&gt;auth-&gt;user(), $resi);
+            return 'Pesanan '.$o-&gt;kode.' ditandai dikirim dengan resi '.$resi.'.';
+        });
+    }
+
+    public function selesai($id = NULL)
+    {
+        $this-&gt;_aksi($id, function ($o) {
+            $this-&gt;alur_pesanan-&gt;selesai($o, $this-&gt;auth-&gt;user());
+            return 'Pesanan '.$o-&gt;kode.' ditandai selesai.';
+        });
+    }
+
+    public function batal($id = NULL)
+    {
+        $this-&gt;_aksi($id, function ($o) {
+            $alasan = trim(strip_tags((string) $this-&gt;input-&gt;post('alasan')));
+            if ($alasan === '') throw new RuntimeException('Tulis alasan pembatalan agar pelanggan tahu.');
+            $this-&gt;alur_pesanan-&gt;batal($o, $this-&gt;auth-&gt;user(), mb_substr($alasan, 0, 150));
+            return 'Pesanan '.$o-&gt;kode.' dibatalkan, stok dikembalikan.';
+        });
+    }
+
+    public function bukti($id = NULL)
+    {
+        if ($this-&gt;auth-&gt;peran() !== 'admin') $this-&gt;tidak_ada();
+        $b = $this-&gt;pembayaran_model-&gt;cari($id);
+        if ( ! $b) $this-&gt;tidak_ada();
+        kirim_file_privat('./storage/bukti/', $b-&gt;bukti);
+    }
+
+    private function _aksi($id, $fn)
+    {
+        $this-&gt;wajib_post();
+        $o = $this-&gt;_cari($id);
+        try { $this-&gt;sukses($fn($o)); }
+        catch (RuntimeException $e) { $this-&gt;galat($e-&gt;getMessage()); }
+        redirect('panel/pesanan/lihat/'.$o-&gt;id);
+    }
+
+    /** Pesanan di luar status yang boleh dilihat peran ini dianggap tidak ada */
+    private function _cari($id)
+    {
+        $o = $this-&gt;pesanan_model-&gt;untuk_panel($id, Pesanan_model::status_untuk($this-&gt;auth-&gt;peran()));
+        if ( ! $o) $this-&gt;tidak_ada();
+        return $o;
+    }
+}</code></pre>
+<p><i>[Sisipkan gambar: s10-19 sampai s10-28 — checkout, pesanan dibuat, verifikasi, panel gudang, antrean, input resi, pesanan selesai + linimasa, pesanan saya, riwayat dengan pelaku, semua pesanan]</i></p>
+
+<h2>Bagian 6. Pengaturan Toko</h2>
+<p>Ongkir, batas gratis ongkir, rekening tujuan, instruksi pembayaran, kurir, kontak, dan promo disimpan sebagai kunci-nilai. Checkout pelanggan tertutup selama belum ada rekening dan kurir.</p>
+<h3>models/Pengaturan_model.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Pengaturan toko (tabel kunci-nilai).
+ * Dibaca sekali per request lalu disimpan di properti, sehingga dipanggil dari
+ * footer, keranjang, checkout, dan halaman kontak tetap hanya satu query.
+ */
+class Pengaturan_model extends CI_Model
+{
+    private $table = 'pengaturan';
+
+    /** Kunci yang dikenal beserta nilai bawaannya bila belum pernah disimpan */
+    const BAWAAN = array(
+        'ongkir'        =&gt; '0',
+        'gratis_ongkir' =&gt; '0',      // 0 = tidak ada gratis ongkir
+        'rekening'      =&gt; '',       // satu rekening per baris: Bank | Nomor | Atas nama
+        'instruksi'     =&gt; '',
+        'kurir'         =&gt; 'JNE',    // dipisah koma
+        'whatsapp'      =&gt; '',
+        'email'         =&gt; '',
+        'jam_cs'        =&gt; '',
+        'alamat_toko'   =&gt; '',
+        'promo_judul'   =&gt; '',
+        'promo_ket'     =&gt; '',
+        'promo_selesai' =&gt; '',
+    );
+
+    private $cache = NULL;
+
+    public function semua()
+    {
+        if ($this-&gt;cache === NULL)
+        {
+            $tersimpan = array_column($this-&gt;db-&gt;get($this-&gt;table)-&gt;result_array(), 'nilai', 'kunci');
+            $this-&gt;cache = array_merge(self::BAWAAN, array_intersect_key($tersimpan, self::BAWAAN));
+        }
+        return $this-&gt;cache;
+    }
+
+    public function nilai($kunci)
+    {
+        $s = $this-&gt;semua();
+        return isset($s[$kunci]) ? $s[$kunci] : NULL;
+    }
+
+    /** Hanya kunci yang dikenal yang disimpan; field lain dari request diabaikan */
+    public function simpan(array $data)
+    {
+        $now = date('Y-m-d H:i:s');
+        foreach (array_intersect_key($data, self::BAWAAN) as $kunci =&gt; $nilai)
+        {
+            $this-&gt;db-&gt;replace($this-&gt;table, array('kunci' =&gt; $kunci, 'nilai' =&gt; (string) $nilai, 'updated_at' =&gt; $now));
+        }
+        $this-&gt;cache = NULL;
+    }
+
+    /** @return array daftar rekening: array(bank, nomor, nama) */
+    public function rekening()
+    {
+        $hasil = array();
+        foreach (preg_split('/\R/', (string) $this-&gt;nilai('rekening')) as $baris)
+        {
+            $bagian = array_map('trim', explode('|', $baris));
+            if (count($bagian) === 3 &amp;&amp; $bagian[0] !== '' &amp;&amp; $bagian[1] !== '' &amp;&amp; $bagian[2] !== '')
+            {
+                $hasil[] = (object) array('bank' =&gt; $bagian[0], 'nomor' =&gt; $bagian[1], 'nama' =&gt; $bagian[2]);
+            }
+        }
+        return $hasil;
+    }
+
+    public function kurir()
+    {
+        return array_values(array_filter(array_map('trim', explode(',', (string) $this-&gt;nilai('kurir')))));
+    }
+
+    /** Checkout hanya dibuka bila sudah ada rekening tujuan dan minimal satu kurir */
+    public function checkout_siap()
+    {
+        return $this-&gt;rekening() !== array() &amp;&amp; $this-&gt;kurir() !== array();
+    }
+
+    public function ongkir($subtotal)
+    {
+        $gratis = (int) $this-&gt;nilai('gratis_ongkir');
+        return ($gratis &gt; 0 &amp;&amp; $subtotal &gt;= $gratis) ? 0 : (int) $this-&gt;nilai('ongkir');
+    }
+}</code></pre>
+<h3>controllers/panel/Pengaturan.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * /panel/pengaturan — pengaturan toko (admin).
+ * Ongkir, gratis ongkir, rekening tujuan, instruksi pembayaran, kurir, kontak, promo.
+ * Checkout pelanggan tertutup selama belum ada rekening tujuan yang valid.
+ */
+class Pengaturan extends Panel_Controller
+{
+    public function index()
+    {
+        if ($this-&gt;input-&gt;method() === 'post')
+        {
+            $this-&gt;form_validation-&gt;set_rules('ongkir', 'Ongkos kirim', 'trim|required|is_natural|less_than[1000000]');
+            $this-&gt;form_validation-&gt;set_rules('gratis_ongkir', 'Batas gratis ongkir', 'trim|required|is_natural|less_than[100000000]');
+            $this-&gt;form_validation-&gt;set_rules('rekening', 'Rekening tujuan', array('trim', 'max_length[600]',
+                array('format_rekening', array($this, '_format_rekening'))));
+            $this-&gt;form_validation-&gt;set_rules('instruksi', 'Instruksi pembayaran', 'trim|max_length[600]');
+            $this-&gt;form_validation-&gt;set_rules('kurir', 'Kurir', 'trim|required|max_length[200]');
+            $this-&gt;form_validation-&gt;set_rules('whatsapp', 'WhatsApp', 'trim|max_length[20]');
+            $this-&gt;form_validation-&gt;set_rules('email', 'Email toko', 'trim|valid_email|max_length[100]');
+            $this-&gt;form_validation-&gt;set_rules('jam_cs', 'Jam layanan', 'trim|max_length[60]');
+            $this-&gt;form_validation-&gt;set_rules('alamat_toko', 'Alamat toko', 'trim|max_length[120]');
+            $this-&gt;form_validation-&gt;set_rules('promo_judul', 'Judul promo', 'trim|max_length[60]');
+            $this-&gt;form_validation-&gt;set_rules('promo_ket', 'Keterangan promo', 'trim|max_length[160]');
+            $this-&gt;form_validation-&gt;set_rules('promo_selesai', 'Promo berakhir', array('trim',
+                array('tanggal_valid', function ($v) { return $v === '' || strtotime($v) !== FALSE; })),
+                array('tanggal_valid' =&gt; 'Tanggal promo berakhir tidak valid.'));
+
+            if ($this-&gt;form_validation-&gt;run())
+            {
+                $data = $this-&gt;input-&gt;post(NULL, TRUE);
+                $data['rekening'] = implode("\n", array_filter(array_map('trim', preg_split('/\R/', (string) $data['rekening']))));
+                $data['promo_selesai'] = $data['promo_selesai'] !== '' ? date('Y-m-d H:i:s', strtotime($data['promo_selesai'])) : '';
+                $this-&gt;pengaturan_model-&gt;simpan($data);
+                $this-&gt;sukses($this-&gt;pengaturan_model-&gt;checkout_siap()
+                    ? 'Pengaturan toko disimpan.'
+                    : 'Pengaturan disimpan. Checkout pelanggan DITUTUP sampai ada rekening tujuan dan kurir.');
+                redirect('panel/pengaturan');
+            }
+        }
+
+        $this-&gt;render('panel/pengaturan/index', array(
+            'title' =&gt; 'Pengaturan toko — Panel ShopEase',
+            's'     =&gt; $this-&gt;pengaturan_model-&gt;semua(),
+            'siap'  =&gt; $this-&gt;pengaturan_model-&gt;checkout_siap(),
+        ));
+    }
+
+    /** Setiap baris rekening harus "Bank | Nomor | Atas nama"; pesan menyebut baris yang salah */
+    public function _format_rekening($nilai)
+    {
+        foreach (preg_split('/\R/', (string) $nilai) as $i =&gt; $baris)
+        {
+            if (trim($baris) === '') continue;
+            $bagian = array_filter(array_map('trim', explode('|', $baris)), 'strlen');
+            if (count($bagian) !== 3)
+            {
+                $this-&gt;form_validation-&gt;set_message('format_rekening', 'Baris '.($i + 1).' rekening harus berformat "Bank | Nomor | Atas nama".');
+                return FALSE;
+            }
+        }
+        return TRUE;
+    }
+}</code></pre>
+<p><i>[Sisipkan gambar: s10-13, s10-14, s10-29 (laporan), s10-30 (riwayat masuk), s10-31 sampai s10-34 (tampilan HP), s10-35 dan s10-36 (phpMyAdmin)]</i></p>
+
+<h2>Hasil Pengujian</h2>
+<p>Pengujian dijalankan otomatis dengan Playwright di browser Edge, lalu isi tabel dicek langsung di MariaDB. <b>46 dari 46 pemeriksaan lulus</b>, ditambah crawl 52 URL per peran dengan status yang sesuai. Antara lain:</p>
+<ul>
+<li>Kategori nonaktif: detail produk dan halaman kategori 404, produk hilang dari pencarian, status produk tetap aktif.</li>
+<li>Hapus kategori berisi produk ditolak; hapus produk yang pernah dipesan hanya menonaktifkan; hapus produk baru ikut menghapus fotonya.</li>
+<li>Validasi per kolom untuk kategori, produk, alamat, dan rekening (pesan menyebut baris yang salah).</li>
+<li>Rekening dikosongkan: checkout ditutup di keranjang, <code>GET /checkout</code> dialihkan.</li>
+<li>Harga dinaikkan admin saat produk ada di keranjang: checkout ditahan, <code>POST /checkout</code> buatan ditolak, setelah disetujui checkout berhasil.</li>
+<li>Checkout memilih alamat utama, mengurangi stok, dan mengosongkan keranjang; pesanan berpindah bayar → verifikasi → kirim → selesai dengan riwayat 5 langkah beserta pelakunya.</li>
+<li>Staf gudang yang membuka pesanan belum dibayar mendapat 404; pelanggan yang membuka pesanan atau alamat orang lain mendapat 404.</li>
+</ul>
+
+<h2>Kesimpulan</h2>
+<p>CRUD kategori, produk, alamat, dan pengaturan memakai pola yang sama: aturan validasi di model, satu method form untuk tambah dan ubah, aksi yang mengubah data hanya lewat POST + CSRF, dan penghapusan yang memperhatikan relasi (tolak, nonaktifkan, atau wariskan). Memindahkan katalog ke database tidak mengubah view toko karena <code>Katalog_model</code> mengembalikan bentuk data yang sama. Menyimpan harga di keranjang dan memeriksanya ulang di dalam transaksi menutup celah perubahan harga. Karena semua perubahan status lewat satu fungsi dengan tabel transisi yang memuat peran, riwayat lengkap dan pembatasan per peran otomatis berlaku untuk pelanggan, admin, dan staf gudang.</p>
+
+</div>

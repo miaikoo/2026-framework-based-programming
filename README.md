@@ -15,6 +15,7 @@ Kumpulan tugas mata kuliah **Pemrograman Berbasis Kerangka Kerja**. Setiap tugas
 | 7 | [CodeIgniter 3](7-CodeIgniter) | PHP, CodeIgniter 3, MySQL | **Tokobuah** (dasar CI3: routing, template, CRUD, upload, login), **SIAKAD Presensi** (presensi berkode & kelayakan UAS), dan **MerchHima** (toko preorder merchandise) |
 | 8 | [ShopEase Landing Page](8-ShopEase-Landing) | PHP, CodeIgniter 3 | Landing page toko miniatur ShopEase dengan modifikasi routing, controller, dan view; studi kasus jurnal e-commerce MVC |
 | 9 | [ShopEase Authentication](9-ShopEase-Auth) | PHP, CodeIgniter 3, MySQL | Registrasi, login, logout, hak akses per peran (customer, operator, admin) lewat hook, Ingat saya, dan batas percobaan login |
+| 10 | [ShopEase CRUD (toko lengkap)](10-ShopEase-CRUD) | PHP, CodeIgniter 3, MySQL | CRUD kategori, produk (upload foto), buku alamat, dan pengaturan toko; keranjang, checkout, pembayaran manual, pengiriman, riwayat status, panel admin & staf gudang |
 
 ## Kebutuhan
 
@@ -23,7 +24,7 @@ Kumpulan tugas mata kuliah **Pemrograman Berbasis Kerangka Kerja**. Setiap tugas
 | 1–3 | [.NET 8 SDK](https://dotnet.microsoft.com/download) |
 | 4–5 | .NET 8 SDK + SQL Server (Express/Developer) |
 | 6 | .NET 8 SDK (database SQLite dibuat otomatis); lihat README di repository-nya |
-| 7–9 | [XAMPP](https://www.apachefriends.org/) (Apache, MySQL/MariaDB, PHP). CodeIgniter 3.1.13 sudah disertakan di masing-masing folder |
+| 7–10 | [XAMPP](https://www.apachefriends.org/) (Apache, MySQL/MariaDB, PHP). CodeIgniter 3.1.13 sudah disertakan di masing-masing folder |
 
 ## Cara menjalankan
 
@@ -34,13 +35,13 @@ dotnet run
 ```
 Tugas 4 dan 5 membutuhkan SQL Server yang berjalan di `localhost`. Langkah lengkap ada di README masing-masing tugas.
 
-**Tugas 7–9 (CodeIgniter 3)**
+**Tugas 7–10 (CodeIgniter 3)**
 1. Start Apache dan MySQL di XAMPP.
 2. Letakkan folder tugas di `htdocs` (disalin atau dibuat *junction*), misalnya:
    ```powershell
    New-Item -ItemType Junction -Path "C:\xampp\htdocs\pbkk9" -Target "D:\...\9-ShopEase-Auth"
    ```
-3. Import file `.sql` di folder `database/` lewat phpMyAdmin (Tugas 7 dan 9; Tugas 8 tidak memakai database).
+3. Import file `.sql` di folder `database/` lewat phpMyAdmin (Tugas 7, 9, dan 10; Tugas 8 tidak memakai database).
 4. Buka di browser, misalnya `http://localhost/pbkk9/shopease/`. Alamat dan akun contoh tiap aplikasi ada di README masing-masing tugas.
 
 ## Blogspot
