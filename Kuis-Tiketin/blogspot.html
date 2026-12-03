@@ -1,0 +1,500 @@
+<!-- Tempel seluruh isi file ini di Blogger: New Post → ikon pensil → HTML view -->
+<div style="font-family:Segoe UI,Arial,sans-serif;line-height:1.7;color:#222;">
+
+<h1>Kuis PBKK: Landing Page TIKETIN dengan CodeIgniter 4</h1>
+
+<p>📂 Source code lengkap: <a href="https://github.com/miaikoo/2026-framework-based-programming/tree/main/Kuis-Tiketin" target="_blank">github.com/miaikoo/2026-framework-based-programming</a></p>
+
+<p>Pada kuis ini saya membuat <b>landing page TIKETIN</b>, platform pemesanan tiket online, menggunakan <b>CodeIgniter 4.7.6</b> dan <b>Bootstrap 5</b> berdasarkan dokumen PRD TIKETIN. Tahap ini hanya mencakup landing page.</p>
+
+<p><i>[Sisipkan gambar: kuis-02-hero.png]</i></p>
+
+<h2>Dari PRD ke Landing Page</h2>
+<table style="border-collapse:collapse;width:100%;font-size:14px;" border="1" cellpadding="6">
+<tr style="background:#eef2f6"><th>Kebutuhan di PRD</th><th>Diterapkan di landing page</th></tr>
+<tr><td>Homepage: hero dan pencarian acara (9.2)</td><td>Hero berbentuk tiket dengan form pencarian nama acara, kota, dan kategori</td></tr>
+<tr><td>Homepage: kategori (1.3, 9.2)</td><td>Filter 5 jenis acara: seminar, konser, pendidikan, festival, komunitas</td></tr>
+<tr><td>Homepage: event populer dan terbaru (9.2)</td><td>Bagian "Paling banyak dipesan" dan "Baru ditambahkan"</td></tr>
+<tr><td>FR-016, FR-017: daftar, pencarian, filter</td><td>Disaring di server lewat <code>?q=</code> dan <code>?kategori=</code></td></tr>
+<tr><td>FR-023: sisa tiket (8.4)</td><td>Available = Quota − Reserved − Sold, tampil di detail acara</td></tr>
+<tr><td>Alur pemesanan (5.1)</td><td>Bagian "Cara memesan tiket" dalam 4 langkah</td></tr>
+<tr><td>Design system (9.1)</td><td>#123B72, #2563EB, #F59E0B, #F1F5F9, Poppins, Bootstrap 5</td></tr>
+<tr><td>NFR-005, NFR-006: validasi input dan XSS</td><td>Parameter diperiksa di controller, output memakai <code>esc()</code></td></tr>
+<tr><td>NFR-011: responsif</td><td>Diuji pada lebar 1366, 820, dan 390 piksel</td></tr>
+</table>
+
+<h2>Cara Menjalankan</h2>
+<ol>
+<li>Aktifkan <code>extension=intl</code> dan <code>extension=zip</code> di <code>php.ini</code> (hapus tanda <code>;</code>). CodeIgniter 4 membutuhkan intl.</li>
+<li>Pasang <a href="https://getcomposer.org/">Composer</a>, lalu jalankan <code>composer install</code> di folder <code>tiketin</code>.</li>
+<li>Jalankan <code>php spark serve</code> dan buka <code>http://localhost:8080</code>. Database belum diperlukan.</li>
+</ol>
+
+<h2>1. Routing</h2>
+<p>Route utama memakai URL <code>/</code>. Alamat <code>login</code> dan <code>register</code> sementara memakai satu method yang sama sampai modul autentikasi dibuat.</p>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+
+use CodeIgniter\Router\RouteCollection;
+
+/** @var RouteCollection $routes */
+$routes-&gt;get('/', 'HomeController::index');
+
+// Diganti AuthController pada sprint Authentication.
+$routes-&gt;get('login', 'HomeController::comingSoon');
+$routes-&gt;get('register', 'HomeController::comingSoon');</code></pre>
+
+<h2>2. Controller</h2>
+<p><code>HomeController::index()</code> membaca parameter pencarian, memeriksanya, lalu mengirim data ke view.</p>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+
+namespace App\Controllers;
+
+use App\Models\EventModel;
+
+class HomeController extends BaseController
+{
+    protected $helpers = ['url', 'tiketin'];
+
+    public function index(): string
+    {
+        $model      = new EventModel();
+        $categories = $model-&gt;categories();
+
+        // Parameter bisa dikirim sebagai array (?q[]=x), jadi hanya string yang diterima.
+        $q        = $this-&gt;request-&gt;getGet('q');
+        $category = $this-&gt;request-&gt;getGet('kategori');
+        $q        = is_string($q) ? mb_substr(trim($q), 0, 80) : '';
+        $category = is_string($category) &amp;&amp; isset($categories[$category]) ? $category : '';
+
+        $filtered = $q !== '' || $category !== '';
+
+        return view('home/index', [
+            'title'      =&gt; 'TIKETIN: pesan tiket acara online',
+            'categories' =&gt; $categories,
+            'counts'     =&gt; $model-&gt;countByCategory(),
+            'q'          =&gt; $q,
+            'category'   =&gt; $category,
+            'filtered'   =&gt; $filtered,
+            'results'    =&gt; $filtered ? $model-&gt;search($q, $category) : [],
+            'next'       =&gt; $model-&gt;upcoming()[0],
+            'popular'    =&gt; $model-&gt;popular(3),
+            'latest'     =&gt; $model-&gt;latest(4),
+            'events'     =&gt; $model-&gt;upcoming(),
+        ]);
+    }
+
+    public function comingSoon(): string
+    {
+        return view('home/coming_soon', ['title' =&gt; 'Segera hadir | TIKETIN']);
+    }
+}</code></pre>
+
+<h2>3. Model</h2>
+<p>Nama field mengikuti rancangan tabel <code>events</code> dan <code>ticket_categories</code> pada PRD. Saat database dibuat, isi method diganti query.</p>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+
+namespace App\Models;
+
+/**
+ * Data contoh untuk landing page. Nama field mengikuti tabel events dan
+ * ticket_categories di PRD bagian 8.1, sehingga isinya dapat diganti query database
+ * tanpa banyak mengubah view. Tanggal dihitung dari hari ini agar acara tidak kedaluwarsa.
+ */
+class EventModel
+{
+    private array $events;
+
+    public function __construct()
+    {
+        // ticket: [ticket_name, price, quota, reserved_qty, sold_qty]
+        $rows = [
+            ['malam-senandung-kota', 'Malam Senandung Kota', 'konser', 9, '19:00', '22:30', 'Gedung Cakra', 'Surabaya', 'Enam musisi lokal tampil bergantian dengan iringan orkestra kecil.', 8, [['Early Bird', 125000, 100, 0, 100], ['Regular', 175000, 300, 12, 214], ['VIP', 250000, 60, 4, 41]]],
+            ['workshop-desain-antarmuka', 'Workshop Desain Antarmuka', 'seminar', 5, '09:00', '15:00', 'Ruang Temu Kolektif', 'Surabaya', 'Praktik sehari penuh merancang aplikasi, dari sketsa sampai prototipe.', 14, [['Regular', 85000, 40, 2, 27]]],
+            ['festival-rasa-nusantara', 'Festival Rasa Nusantara', 'festival', 23, '10:00', '21:00', 'Lapangan Taman Timur', 'Sidoarjo', 'Puluhan dapur daerah, demo masak, dan pasar bumbu dalam satu lapangan.', 10, [['Tiket harian', 35000, 800, 20, 465], ['Terusan dua hari', 60000, 300, 5, 188]]],
+            ['kelas-sains-keluarga', 'Kelas Sains Keluarga', 'pendidikan', 16, '08:30', '12:00', 'Aula Pustaka Kota', 'Malang', 'Anak dan orang tua membuat roket air serta mikroskop sederhana.', 4, [['Satu anak, satu pendamping', 70000, 80, 3, 36]]],
+            ['lari-pagi-komunitas', 'Lari Pagi Komunitas 5K', 'komunitas', 12, '05:30', '09:00', 'Taman Tepi Sungai', 'Surabaya', 'Lari santai lima kilometer, sarapan bersama, terbuka untuk pemula.', 2, [['Peserta', 0, 250, 0, 143]]],
+            ['pameran-cetak-dan-warna', 'Pameran Cetak dan Warna', 'festival', 30, '10:00', '18:00', 'Galeri Halaman', 'Gresik', 'Cetak saring, risograf, dan cukil kayu karya dua puluh perupa muda.', 3, [['Regular', 25000, 200, 0, 18]]],
+            ['teater-rumah-di-ujung-rel', 'Teater: Rumah di Ujung Rel', 'konser', 37, '19:30', '21:30', 'Panggung Kecil', 'Malang', 'Drama satu babak tentang keluarga penjaga perlintasan kereta.', 1, [['Regular', 65000, 120, 2, 31], ['Baris depan', 95000, 30, 0, 30]]],
+            ['seminar-keamanan-data', 'Seminar Keamanan Data', 'seminar', 19, '13:00', '16:30', 'Auditorium Barat', 'Surabaya', 'Cara menjaga data pribadi dan data usaha kecil dari kebocoran.', 6, [['Mahasiswa', 20000, 150, 4, 96], ['Umum', 50000, 150, 1, 54]]],
+        ];
+
+        $this-&gt;events = array_map(static function (array $r): array {
+            $tickets = array_map(static fn (array $t): array =&gt; [
+                'ticket_name' =&gt; $t[0],
+                'price'       =&gt; $t[1],
+                'quota'       =&gt; $t[2],
+                'available'   =&gt; $t[2] - $t[3] - $t[4], // PRD 8.4
+                'sold_qty'    =&gt; $t[4],
+            ], $r[10]);
+            $open = array_filter($tickets, static fn (array $t): bool =&gt; $t['available'] &gt; 0);
+
+            return [
+                'slug'        =&gt; $r[0],
+                'event_name'  =&gt; $r[1],
+                'category'    =&gt; $r[2],
+                'event_date'  =&gt; date('Y-m-d', strtotime("+{$r[3]} days")),
+                'start_time'  =&gt; $r[4],
+                'end_time'    =&gt; $r[5],
+                'venue'       =&gt; $r[6],
+                'address'     =&gt; $r[7],
+                'description' =&gt; $r[8],
+                'created_at'  =&gt; date('Y-m-d', strtotime("-{$r[9]} days")),
+                'tickets'     =&gt; $tickets,
+                'price_from'  =&gt; min(array_column($open ?: $tickets, 'price')),
+                'sold'        =&gt; array_sum(array_column($tickets, 'sold_qty')),
+            ];
+        }, $rows);
+
+        usort($this-&gt;events, static fn ($a, $b) =&gt; $a['event_date'] &lt;=&gt; $b['event_date']);
+    }
+
+    public function categories(): array
+    {
+        return [
+            'seminar'    =&gt; ['name' =&gt; 'Seminar dan workshop', 'icon' =&gt; 'easel2'],
+            'konser'     =&gt; ['name' =&gt; 'Konser dan pertunjukan', 'icon' =&gt; 'music-note-beamed'],
+            'pendidikan' =&gt; ['name' =&gt; 'Kegiatan pendidikan', 'icon' =&gt; 'mortarboard'],
+            'festival'   =&gt; ['name' =&gt; 'Festival dan pameran', 'icon' =&gt; 'palette'],
+            'komunitas'  =&gt; ['name' =&gt; 'Kegiatan komunitas', 'icon' =&gt; 'people'],
+        ];
+    }
+
+    public function countByCategory(): array
+    {
+        return array_count_values(array_column($this-&gt;events, 'category'));
+    }
+
+    public function upcoming(): array
+    {
+        return $this-&gt;events;
+    }
+
+    public function popular(int $limit): array
+    {
+        $events = $this-&gt;events;
+        usort($events, static fn ($a, $b) =&gt; $b['sold'] &lt;=&gt; $a['sold']);
+
+        return array_slice($events, 0, $limit);
+    }
+
+    public function latest(int $limit): array
+    {
+        $events = $this-&gt;events;
+        usort($events, static fn ($a, $b) =&gt; $b['created_at'] &lt;=&gt; $a['created_at']);
+
+        return array_slice($events, 0, $limit);
+    }
+
+    public function search(string $q, string $category): array
+    {
+        return array_values(array_filter($this-&gt;events, static function (array $e) use ($q, $category): bool {
+            $text = $e['event_name'] . ' ' . $e['venue'] . ' ' . $e['address'] . ' ' . $e['description'];
+
+            return ($category === '' || $e['category'] === $category)
+                &amp;&amp; ($q === '' || mb_stripos($text, $q) !== false);
+        }));
+    }
+}</code></pre>
+
+<h2>4. View</h2>
+<p>Semua halaman memakai <code>layout/main.php</code> lewat <code>extend()</code> dan <code>section()</code>. Baris acara, poster, dan detail acara dipisah menjadi partial.</p>
+<h3>views/layout/main.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;!doctype html&gt;
+&lt;html lang="id"&gt;
+&lt;head&gt;
+    &lt;meta charset="utf-8"&gt;
+    &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+    &lt;title&gt;&lt;?= esc($title) ?&gt;&lt;/title&gt;
+    &lt;meta name="description" content="Cari seminar, konser, festival, kelas, dan kegiatan komunitas. Pesan tiketnya online dan terima e-ticket dengan QR Code."&gt;
+    &lt;meta name="theme-color" content="#123B72"&gt;
+    &lt;link rel="preload" href="&lt;?= base_url('assets/lib/fonts/poppins-latin-700-normal.woff2') ?&gt;" as="font" type="font/woff2" crossorigin&gt;
+    &lt;link rel="stylesheet" href="&lt;?= base_url('assets/lib/bootstrap.min.css') ?&gt;"&gt;
+    &lt;link rel="stylesheet" href="&lt;?= base_url('assets/lib/bootstrap-icons.min.css') ?&gt;"&gt;
+    &lt;link rel="stylesheet" href="&lt;?= base_url('assets/css/tiketin.css') ?&gt;"&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;a class="visually-hidden-focusable skip" href="#konten"&gt;Langsung ke konten&lt;/a&gt;
+&lt;header class="navbar navbar-expand-lg site-nav"&gt;
+    &lt;div class="container"&gt;
+        &lt;a class="brand" href="&lt;?= site_url() ?&gt;"&gt;TIKETIN&lt;/a&gt;
+        &lt;button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#menu" aria-controls="menu" aria-expanded="false" aria-label="Buka menu"&gt;&lt;i class="bi bi-list" aria-hidden="true"&gt;&lt;/i&gt;&lt;/button&gt;
+        &lt;nav class="collapse navbar-collapse" id="menu" aria-label="Utama"&gt;
+            &lt;ul class="navbar-nav mx-auto"&gt;
+                &lt;li&gt;&lt;a class="nav-link" href="&lt;?= site_url() ?&gt;#acara"&gt;Acara&lt;/a&gt;&lt;/li&gt;
+                &lt;li&gt;&lt;a class="nav-link" href="&lt;?= site_url() ?&gt;#cara-pesan"&gt;Cara pesan&lt;/a&gt;&lt;/li&gt;
+                &lt;li&gt;&lt;a class="nav-link" href="&lt;?= site_url() ?&gt;#penyelenggara"&gt;Untuk penyelenggara&lt;/a&gt;&lt;/li&gt;
+            &lt;/ul&gt;
+            &lt;div class="nav-actions"&gt;
+                &lt;a class="nav-link" href="&lt;?= site_url('login') ?&gt;"&gt;Masuk&lt;/a&gt;
+                &lt;a class="btn btn-main" href="&lt;?= site_url('register') ?&gt;"&gt;Daftar&lt;/a&gt;
+            &lt;/div&gt;
+        &lt;/nav&gt;
+    &lt;/div&gt;
+&lt;/header&gt;
+&lt;main id="konten"&gt;&lt;?= $this-&gt;renderSection('content') ?&gt;&lt;/main&gt;
+&lt;footer class="site-foot"&gt;
+    &lt;div class="container"&gt;
+        &lt;span class="brand"&gt;TIKETIN&lt;/span&gt;
+        &lt;p&gt;Kuis Pemrograman Berbasis Kerangka Kerja 2026. Seluruh acara adalah data contoh.&lt;/p&gt;
+        &lt;a href="#konten"&gt;Kembali ke atas&lt;/a&gt;
+    &lt;/div&gt;
+&lt;/footer&gt;
+&lt;script src="&lt;?= base_url('assets/lib/bootstrap.bundle.min.js') ?&gt;" defer&gt;&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+
+<h3>views/home/index.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?= $this-&gt;extend('layout/main') ?&gt;
+&lt;?= $this-&gt;section('content') ?&gt;
+&lt;section class="container"&gt;
+    &lt;div class="hero"&gt;
+        &lt;div class="hero-body"&gt;
+            &lt;h1&gt;Pilih acaranya, simpan tiketnya di ponsel.&lt;/h1&gt;
+            &lt;p&gt;Dari seminar sampai konser. Cek sisa tiket, pesan online, lalu masuk dengan QR Code.&lt;/p&gt;
+            &lt;form class="search" action="&lt;?= site_url() ?&gt;#acara" method="get" role="search"&gt;
+                &lt;label class="visually-hidden" for="q"&gt;Nama acara atau kota&lt;/label&gt;
+                &lt;input id="q" name="q" type="search" maxlength="80" value="&lt;?= esc($q, 'attr') ?&gt;" placeholder="Nama acara atau kota"&gt;
+                &lt;label class="visually-hidden" for="kategori"&gt;Kategori&lt;/label&gt;
+                &lt;select id="kategori" name="kategori"&gt;
+                    &lt;option value=""&gt;Semua kategori&lt;/option&gt;
+                    &lt;?php foreach ($categories as $key =&gt; $c): ?&gt;
+                    &lt;option value="&lt;?= $key ?&gt;" &lt;?= $category === $key ? 'selected' : '' ?&gt;&gt;&lt;?= esc($c['name']) ?&gt;&lt;/option&gt;
+                    &lt;?php endforeach ?&gt;
+                &lt;/select&gt;
+                &lt;button class="btn btn-accent" type="submit"&gt;Cari acara&lt;/button&gt;
+            &lt;/form&gt;
+        &lt;/div&gt;
+        &lt;aside class="hero-stub" aria-label="Acara terdekat"&gt;
+            &lt;p&gt;Acara terdekat&lt;/p&gt;
+            &lt;h2&gt;&lt;?= esc($next['event_name']) ?&gt;&lt;/h2&gt;
+            &lt;p&gt;&lt;?= tanggal($next['event_date']) ?&gt;&lt;br&gt;&lt;?= $next['start_time'] ?&gt; WIB, &lt;?= esc($next['venue']) ?&gt;&lt;/p&gt;
+            &lt;img src="&lt;?= base_url('assets/img/qr-contoh.svg') ?&gt;" width="120" height="120" alt="Contoh QR Code e-ticket"&gt;
+            &lt;button type="button" class="stub-link" data-bs-toggle="modal" data-bs-target="#acara-&lt;?= $next['slug'] ?&gt;"&gt;Lihat tiket&lt;/button&gt;
+        &lt;/aside&gt;
+    &lt;/div&gt;
+&lt;/section&gt;
+
+&lt;nav class="container cats" id="acara" aria-label="Kategori acara"&gt;
+    &lt;a href="&lt;?= site_url() ?&gt;#acara" &lt;?= $filtered ? '' : 'aria-current="true"' ?&gt;&gt;&lt;i class="bi bi-grid" aria-hidden="true"&gt;&lt;/i&gt;Semua acara&lt;/a&gt;
+    &lt;?php foreach ($categories as $key =&gt; $c): ?&gt;
+    &lt;a href="&lt;?= site_url() ?&gt;?kategori=&lt;?= $key ?&gt;#acara" &lt;?= $category === $key ? 'aria-current="true"' : '' ?&gt;&gt;&lt;i class="bi bi-&lt;?= $c['icon'] ?&gt;" aria-hidden="true"&gt;&lt;/i&gt;&lt;?= esc($c['name']) ?&gt; &lt;small&gt;&lt;span class="visually-hidden"&gt;, jumlah acara &lt;/span&gt;&lt;?= $counts[$key] ?? 0 ?&gt;&lt;/small&gt;&lt;/a&gt;
+    &lt;?php endforeach ?&gt;
+&lt;/nav&gt;
+
+&lt;?php if ($filtered): ?&gt;
+&lt;section class="container block"&gt;
+    &lt;div class="block-head"&gt;
+        &lt;h2&gt;&lt;?= $results ? count($results) . ' acara ditemukan' : 'Tidak ada acara yang cocok' ?&gt;&lt;/h2&gt;
+        &lt;a href="&lt;?= site_url() ?&gt;#acara"&gt;Hapus filter&lt;/a&gt;
+    &lt;/div&gt;
+    &lt;?php if ($results): ?&gt;
+    &lt;div class="rows"&gt;&lt;?php foreach ($results as $e) { echo view('home/_row', ['e' =&gt; $e]); } ?&gt;&lt;/div&gt;
+    &lt;?php else: ?&gt;
+    &lt;p class="empty"&gt;Coba kata yang lebih pendek, nama kota, atau pilih kategori lain.&lt;/p&gt;
+    &lt;?php endif ?&gt;
+&lt;/section&gt;
+&lt;?php else: ?&gt;
+&lt;section class="container block"&gt;
+    &lt;h2&gt;Paling banyak dipesan&lt;/h2&gt;
+    &lt;div class="popular"&gt;
+        &lt;?php foreach ($popular as $e): ?&gt;
+        &lt;article&gt;
+            &lt;?= view('home/_poster', ['type' =&gt; $e['category']]) ?&gt;
+            &lt;div class="pop-text"&gt;
+                &lt;h3&gt;&lt;button type="button" data-bs-toggle="modal" data-bs-target="#acara-&lt;?= $e['slug'] ?&gt;"&gt;&lt;?= esc($e['event_name']) ?&gt;&lt;/button&gt;&lt;/h3&gt;
+                &lt;p&gt;&lt;?= tanggal($e['event_date']) ?&gt;&lt;br&gt;&lt;?= esc($e['venue']) ?&gt;, &lt;?= esc($e['address']) ?&gt;&lt;/p&gt;
+                &lt;p class="pop-price"&gt;Mulai &lt;b&gt;&lt;?= rupiah($e['price_from']) ?&gt;&lt;/b&gt;&lt;/p&gt;
+            &lt;/div&gt;
+        &lt;/article&gt;
+        &lt;?php endforeach ?&gt;
+    &lt;/div&gt;
+&lt;/section&gt;
+&lt;section class="container block"&gt;
+    &lt;h2&gt;Baru ditambahkan&lt;/h2&gt;
+    &lt;div class="rows"&gt;&lt;?php foreach ($latest as $e) { echo view('home/_row', ['e' =&gt; $e]); } ?&gt;&lt;/div&gt;
+&lt;/section&gt;
+&lt;?php endif ?&gt;
+
+&lt;section class="steps" id="cara-pesan"&gt;
+    &lt;div class="container"&gt;
+        &lt;h2&gt;Cara memesan tiket&lt;/h2&gt;
+        &lt;ol&gt;
+            &lt;li&gt;&lt;h3&gt;Pilih tiket&lt;/h3&gt;&lt;p&gt;Tentukan acara, kategori tiket, dan jumlahnya. Sisa tiket selalu terlihat.&lt;/p&gt;&lt;/li&gt;
+            &lt;li&gt;&lt;h3&gt;Isi data peserta&lt;/h3&gt;&lt;p&gt;Tiketmu disimpan 15 menit, jadi tidak diambil orang lain selagi kamu membayar.&lt;/p&gt;&lt;/li&gt;
+            &lt;li&gt;&lt;h3&gt;Bayar&lt;/h3&gt;&lt;p&gt;Pakai virtual account, QRIS, e-wallet, atau transfer bank.&lt;/p&gt;&lt;/li&gt;
+            &lt;li&gt;&lt;h3&gt;Tunjukkan QR&lt;/h3&gt;&lt;p&gt;E-ticket terbit setelah pembayaran terverifikasi. Satu QR untuk satu kali masuk.&lt;/p&gt;&lt;/li&gt;
+        &lt;/ol&gt;
+    &lt;/div&gt;
+&lt;/section&gt;
+
+&lt;section class="container organizer" id="penyelenggara"&gt;
+    &lt;div&gt;
+        &lt;h2&gt;Punya acara? Kelola tiketnya di satu tempat.&lt;/h2&gt;
+        &lt;p&gt;Atur kuota dan harga, pantau pembayaran, lalu pindai tiket peserta di pintu masuk.&lt;/p&gt;
+        &lt;a class="btn btn-main" href="&lt;?= site_url('register') ?&gt;"&gt;Daftar sebagai penyelenggara&lt;/a&gt;
+    &lt;/div&gt;
+    &lt;ul&gt;
+        &lt;li&gt;&lt;i class="bi bi-ticket-perforated" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;&lt;strong&gt;Kuota terjaga&lt;/strong&gt;Penjualan berhenti saat tiket habis.&lt;/span&gt;&lt;/li&gt;
+        &lt;li&gt;&lt;i class="bi bi-qr-code-scan" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;&lt;strong&gt;Check-in sekali pakai&lt;/strong&gt;Tiket yang sudah digunakan otomatis ditolak.&lt;/span&gt;&lt;/li&gt;
+        &lt;li&gt;&lt;i class="bi bi-file-earmark-bar-graph" aria-hidden="true"&gt;&lt;/i&gt;&lt;span&gt;&lt;strong&gt;Laporan siap unduh&lt;/strong&gt;Penjualan dan kehadiran dalam PDF atau Excel.&lt;/span&gt;&lt;/li&gt;
+    &lt;/ul&gt;
+&lt;/section&gt;
+
+&lt;?php foreach ($events as $e) { echo view('home/_modal', ['e' =&gt; $e]); } ?&gt;
+&lt;?= $this-&gt;endSection() ?&gt;</code></pre>
+
+<h3>views/home/_row.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;button type="button" class="event-row" data-bs-toggle="modal" data-bs-target="#acara-&lt;?= $e['slug'] ?&gt;"&gt;
+    &lt;time class="row-date" datetime="&lt;?= $e['event_date'] ?&gt;"&gt;&lt;b&gt;&lt;?= date('j', strtotime($e['event_date'])) ?&gt;&lt;/b&gt;&lt;?= bulan_singkat($e['event_date']) ?&gt;&lt;/time&gt;
+    &lt;span class="row-body"&gt;&lt;strong&gt;&lt;?= esc($e['event_name']) ?&gt;&lt;/strong&gt;&lt;span&gt;&lt;?= esc($e['venue']) ?&gt;, &lt;?= esc($e['address']) ?&gt;&lt;/span&gt;&lt;/span&gt;
+    &lt;span class="row-price"&gt;&lt;?= rupiah($e['price_from']) ?&gt;&lt;/span&gt;
+    &lt;span class="row-go"&gt;Lihat tiket&lt;/span&gt;
+&lt;/button&gt;</code></pre>
+
+<h3>views/home/_modal.php</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;div class="modal fade" id="acara-&lt;?= $e['slug'] ?&gt;" tabindex="-1" aria-labelledby="judul-&lt;?= $e['slug'] ?&gt;" aria-hidden="true"&gt;
+    &lt;div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"&gt;&lt;div class="modal-content"&gt;
+        &lt;button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"&gt;&lt;/button&gt;
+        &lt;div class="modal-body"&gt;
+            &lt;?= view('home/_poster', ['type' =&gt; $e['category']]) ?&gt;
+            &lt;h2 id="judul-&lt;?= $e['slug'] ?&gt;"&gt;&lt;?= esc($e['event_name']) ?&gt;&lt;/h2&gt;
+            &lt;p&gt;&lt;?= esc($e['description']) ?&gt;&lt;/p&gt;
+            &lt;ul class="facts"&gt;
+                &lt;li&gt;&lt;i class="bi bi-calendar-event" aria-hidden="true"&gt;&lt;/i&gt;&lt;?= tanggal($e['event_date']) ?&gt;, &lt;?= $e['start_time'] ?&gt; sampai &lt;?= $e['end_time'] ?&gt; WIB&lt;/li&gt;
+                &lt;li&gt;&lt;i class="bi bi-geo-alt" aria-hidden="true"&gt;&lt;/i&gt;&lt;?= esc($e['venue']) ?&gt;, &lt;?= esc($e['address']) ?&gt;&lt;/li&gt;
+            &lt;/ul&gt;
+            &lt;ul class="tickets"&gt;
+                &lt;?php foreach ($e['tickets'] as $t): ?&gt;
+                &lt;li class="&lt;?= $t['available'] &gt; 0 ? '' : 'sold-out' ?&gt;"&gt;&lt;span&gt;&lt;strong&gt;&lt;?= esc($t['ticket_name']) ?&gt;&lt;/strong&gt;&lt;small&gt;&lt;?= $t['available'] &gt; 0 ? 'Sisa ' . $t['available'] . ' tiket' : 'Tiket habis' ?&gt;&lt;/small&gt;&lt;/span&gt;&lt;b&gt;&lt;?= rupiah($t['price']) ?&gt;&lt;/b&gt;&lt;/li&gt;
+                &lt;?php endforeach ?&gt;
+            &lt;/ul&gt;
+            &lt;a class="btn btn-main w-100" href="&lt;?= site_url('register') ?&gt;"&gt;Daftar untuk memesan&lt;/a&gt;
+        &lt;/div&gt;
+    &lt;/div&gt;&lt;/div&gt;
+&lt;/div&gt;</code></pre>
+
+<h3>Helper</h3>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+
+function rupiah(int $amount): string
+{
+    return $amount === 0 ? 'Gratis' : 'Rp' . number_format($amount, 0, ',', '.');
+}
+
+function bulan_singkat(string $date): string
+{
+    return ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'][(int) date('n', strtotime($date)) - 1];
+}
+
+function tanggal(string $date): string
+{
+    $hari = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+    $time = strtotime($date);
+
+    return $hari[(int) date('w', $time)] . ', ' . date('j', $time) . ' ' . bulan_singkat($date) . ' ' . date('Y', $time);
+}</code></pre>
+
+<h3>Desain</h3>
+<ul>
+<li>Hero dibuat sebagai <b>satu tiket besar</b>: badan navy berisi judul dan pencarian, sobekan amber berisi acara terdekat dan contoh QR.</li>
+<li>Warna dan font mengikuti PRD. Semua aset disimpan lokal.</li>
+<li>Detail acara memakai modal Bootstrap. CSS lengkap ada di GitHub (<code>public/assets/css/tiketin.css</code>).</li>
+</ul>
+
+<h2>Pengujian</h2>
+<p>Feature test memeriksa landing page, pencarian, filter, pencarian kosong, input tidak valid, escape XSS, dan harga mulai.</p>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+
+use CodeIgniter\Test\CIUnitTestCase;
+use CodeIgniter\Test\FeatureTestTrait;
+
+/**
+ * @internal
+ */
+final class HomeTest extends CIUnitTestCase
+{
+    use FeatureTestTrait;
+
+    public function testLandingPageTampil(): void
+    {
+        $result = $this-&gt;get('/');
+        $result-&gt;assertStatus(200);
+        $result-&gt;assertSee('Paling banyak dipesan');
+    }
+
+    public function testPencarianMenyaringAcara(): void
+    {
+        $this-&gt;get('/', ['q' =&gt; 'surabaya'])-&gt;assertSee('4 acara ditemukan');
+    }
+
+    public function testFilterKategori(): void
+    {
+        $this-&gt;get('/', ['kategori' =&gt; 'festival'])-&gt;assertSee('2 acara ditemukan');
+    }
+
+    public function testPencarianKosong(): void
+    {
+        $this-&gt;get('/', ['q' =&gt; 'astronot'])-&gt;assertSee('Tidak ada acara yang cocok');
+    }
+
+    public function testInputTidakValidDiabaikan(): void
+    {
+        $this-&gt;get('/', ['q' =&gt; ['x'], 'kategori' =&gt; 'zzz'])-&gt;assertSee('Paling banyak dipesan');
+    }
+
+    public function testKataKunciDiEscape(): void
+    {
+        $body = $this-&gt;get('/', ['q' =&gt; '"&gt;&lt;script&gt;alert(1)&lt;/script&gt;'])-&gt;response()-&gt;getBody();
+        $this-&gt;assertStringNotContainsString('&lt;script&gt;alert(1)', $body);
+    }
+
+    public function testTiketHabisTidakDipakaiSebagaiHargaMulai(): void
+    {
+        $events = array_column((new App\Models\EventModel())-&gt;upcoming(), null, 'slug');
+        $this-&gt;assertSame(175000, $events['malam-senandung-kota']['price_from']);
+    }
+}</code></pre>
+
+<h2>Hasil</h2>
+<p>Landing page (satu halaman penuh)</p>
+<p><i>[Sisipkan gambar: kuis-01-landing-full.png]</i></p>
+<p>Hero berbentuk tiket</p>
+<p><i>[Sisipkan gambar: kuis-02-hero.png]</i></p>
+<p>Kategori dan acara terpopuler</p>
+<p><i>[Sisipkan gambar: kuis-03-acara-populer.png]</i></p>
+<p>Acara terbaru</p>
+<p><i>[Sisipkan gambar: kuis-04-acara-terbaru.png]</i></p>
+<p>Cara memesan tiket</p>
+<p><i>[Sisipkan gambar: kuis-05-cara-pesan.png]</i></p>
+<p>Untuk penyelenggara</p>
+<p><i>[Sisipkan gambar: kuis-06-penyelenggara.png]</i></p>
+<p>Detail acara: harga, sisa tiket, dan tiket habis</p>
+<p><i>[Sisipkan gambar: kuis-07-detail-acara.png]</i></p>
+<p>Pencarian "surabaya"</p>
+<p><i>[Sisipkan gambar: kuis-08-cari-surabaya.png]</i></p>
+<p>Filter kategori festival</p>
+<p><i>[Sisipkan gambar: kuis-09-filter-festival.png]</i></p>
+<p>Pencarian tanpa hasil</p>
+<p><i>[Sisipkan gambar: kuis-10-cari-kosong.png]</i></p>
+<p>Halaman sementara login dan registrasi</p>
+<p><i>[Sisipkan gambar: kuis-11-segera-hadir.png]</i></p>
+<p>Tampilan tablet</p>
+<p><i>[Sisipkan gambar: kuis-12-tablet.png]</i></p>
+<p>Tampilan mobile</p>
+<p><i>[Sisipkan gambar: kuis-13-mobile-landing.png]</i></p>
+<p>Menu mobile</p>
+<p><i>[Sisipkan gambar: kuis-14-mobile-menu.png]</i></p>
+<p>Detail acara di mobile</p>
+<p><i>[Sisipkan gambar: kuis-15-mobile-detail.png]</i></p>
+
+<h2>Batasan Tahap Ini</h2>
+<ul>
+<li>Acara adalah data contoh di <code>EventModel</code>, belum dari MySQL. Tanggalnya dihitung dari hari ini.</li>
+<li>Login, registrasi, pemesanan, pembayaran, dan e-ticket belum dibuat. Tombolnya mengarah ke halaman sementara.</li>
+<li>Poster masih ilustrasi SVG per kategori, dan QR di hero hanya contoh.</li>
+</ul>
+
+<h2>Kesimpulan</h2>
+<p>Landing page TIKETIN menerapkan MVC CodeIgniter 4: route mengarahkan URL, controller memeriksa input dan menyiapkan data, model menyediakan dan menyaring data acara, dan view menampilkan halaman lewat layout serta partial yang dipakai ulang. Karena view hanya menerima data dari controller, data contoh nanti dapat diganti MySQL tanpa merombak tampilan.</p>
+
+</div>
