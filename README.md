@@ -16,6 +16,7 @@ Kumpulan tugas mata kuliah **Pemrograman Berbasis Kerangka Kerja**. Setiap tugas
 | 8 | [ShopEase Landing Page](8-ShopEase-Landing) | PHP, CodeIgniter 3 | Landing page toko miniatur ShopEase dengan modifikasi routing, controller, dan view; studi kasus jurnal e-commerce MVC |
 | 9 | [ShopEase Authentication](9-ShopEase-Auth) | PHP, CodeIgniter 3, MySQL | Registrasi, login, logout, hak akses per peran (customer, operator, admin) lewat hook, Ingat saya, dan batas percobaan login |
 | 10 | [ShopEase CRUD (toko lengkap)](10-ShopEase-CRUD) | PHP, CodeIgniter 3, MySQL | CRUD kategori, produk (upload foto), buku alamat, dan pengaturan toko; keranjang, checkout, pembayaran manual, pengiriman, riwayat status, panel admin & staf gudang |
+| 11 | [Laravel Hello Bro](11-Laravel-Hello-Bro) | PHP, Laravel 13 | Halaman "Hello Bro!" dengan satu route dan satu view Blade |
 
 ## Kebutuhan
 
@@ -25,6 +26,7 @@ Kumpulan tugas mata kuliah **Pemrograman Berbasis Kerangka Kerja**. Setiap tugas
 | 4–5 | .NET 8 SDK + SQL Server (Express/Developer) |
 | 6 | .NET 8 SDK (database SQLite dibuat otomatis); lihat README di repository-nya |
 | 7–10 | [XAMPP](https://www.apachefriends.org/) (Apache, MySQL/MariaDB, PHP). CodeIgniter 3.1.13 sudah disertakan di masing-masing folder |
+| 11 | PHP 8.3+ dan [Composer](https://getcomposer.org/) |
 
 ## Cara menjalankan
 
@@ -43,6 +45,8 @@ Tugas 4 dan 5 membutuhkan SQL Server yang berjalan di `localhost`. Langkah lengk
    ```
 3. Import file `.sql` di folder `database/` lewat phpMyAdmin (Tugas 7, 9, dan 10; Tugas 8 tidak memakai database).
 4. Buka di browser, misalnya `http://localhost/pbkk9/shopease/`. Alamat dan akun contoh tiap aplikasi ada di README masing-masing tugas.
+
+**Tugas 11 (Laravel)**: jalankan `composer install`, siapkan `.env`, lalu `php artisan serve`. Langkah lengkap ada di [README Tugas 11](11-Laravel-Hello-Bro/README.md).
 
 ## Blogspot
 

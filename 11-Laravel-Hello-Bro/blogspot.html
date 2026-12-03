@@ -1,0 +1,57 @@
+<!-- Tempel seluruh isi file ini di Blogger: New Post → ikon pensil → HTML view -->
+<div style="font-family:Segoe UI,Arial,sans-serif;line-height:1.7;color:#222;">
+
+<h1>Tugas 11 PBKK — Hello Bro dengan Laravel</h1>
+
+<p>📂 Source code lengkap: <a href="https://github.com/miaikoo/2026-framework-based-programming/tree/main/11-Laravel-Hello-Bro" target="_blank">github.com/miaikoo/2026-framework-based-programming</a></p>
+
+<p>Aplikasi Laravel sederhana yang menampilkan <b>Hello Bro!</b> di halaman utama. Dibuat dengan <b>Laravel 13</b> dan <b>PHP 8.5</b>.</p>
+
+<h2>1. Membuat Proyek</h2>
+<p>Butuh PHP dan Composer.</p>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>composer create-project laravel/laravel hello-bro
+cd hello-bro</code></pre>
+
+<h2>2. Route — routes/web.php</h2>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;?php
+
+use Illuminate\Support\Facades\Route;
+
+Route::get('/', function () {
+    return view('hello');
+});</code></pre>
+<p>Alamat <code>/</code> menampilkan view bernama <code>hello</code>.</p>
+
+<h2>3. View — resources/views/hello.blade.php</h2>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>&lt;!DOCTYPE html&gt;
+&lt;html lang="id"&gt;
+&lt;head&gt;
+    &lt;meta charset="UTF-8"&gt;
+    &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+    &lt;title&gt;Hello Bro&lt;/title&gt;
+&lt;/head&gt;
+&lt;body&gt;
+    &lt;h1&gt;Hello Bro!&lt;/h1&gt;
+    &lt;p&gt;Laravel {{ app()-&gt;version() }}&lt;/p&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+<p><code>{{ ... }}</code> adalah sintaks Blade untuk mencetak nilai. Di sini dipakai untuk menampilkan versi Laravel.</p>
+
+<h2>4. Menjalankan</h2>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>php artisan serve</code></pre>
+<p>Buka <code>http://127.0.0.1:8000</code>.</p>
+<p>Jika proyek di-clone dari GitHub, folder <code>vendor/</code> dan file <code>.env</code> tidak ikut, jadi siapkan dulu:</p>
+<pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:6px;overflow-x:auto;font-size:13px;"><code>cd hello-bro
+composer install
+cp .env.example .env
+php artisan key:generate
+php artisan migrate --force
+php artisan serve</code></pre>
+
+<h2>Hasil</h2>
+<p><i>[Sisipkan gambar: 01-hello-bro.png]</i></p>
+
+<h2>Alur</h2>
+<p>Browser membuka <code>/</code> → route di <code>web.php</code> → view <code>hello.blade.php</code> → HTML dikirim ke browser.</p>
+
+</div>
